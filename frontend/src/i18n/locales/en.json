@@ -1,0 +1,471 @@
+{
+  "app": {
+    "title": "oradbmon",
+    "subtitle": "Oracle supervision and diagnostics",
+    "systemReady": "System ready",
+    "systemOperational": "oradbmon service operational",
+    "version": "Version 1.0.3"
+  },
+  "nav": {
+    "overview": "Overview",
+    "help": "Help",
+    "system": "System",
+    "supervision": "Supervision",
+    "supervisionDesc": "Oracle databases status",
+    "alertsHistory": "Alerts history",
+    "alertsHistoryDesc": "Alerts raised by supervision",
+    "alertLog": "Oracle alerts",
+    "alertLogDesc": "alert.log file analysis",
+    "documentation": "Documentation",
+    "settings": "Settings",
+    "users": "Users",
+    "language": "Language",
+    "profile": "Profile",
+    "french": "Français",
+    "english": "English",
+    "roles": {
+      "admin": "Administrator",
+      "operator": "Operator",
+      "viewer": "Viewer",
+      "user": "User"
+    }
+  },
+  "auth": {
+    "loginTitle": "Sign in",
+    "loginSubtitle": "Sign in to your oradbmon workspace",
+    "username": "Username",
+    "password": "Password",
+    "signIn": "Sign in",
+    "signingIn": "Signing in...",
+    "validationUsernameRequired": "Username is required.",
+    "validationPasswordRequired": "Password is required.",
+    "errorInvalidCredentials": "Invalid username or password.",
+    "errorInactiveAccount": "This user account is inactive.",
+    "errorGeneric": "Unable to sign in right now.",
+    "sessionExpired": "Your session has expired. Please sign in again.",
+    "securityHint": "MVP: JWT session stored in browser storage for simplicity (documented tradeoff).",
+    "changePassword": {
+      "title": "Change my password",
+      "subtitle": "Update your account password.",
+      "oldPassword": "Current password",
+      "newPassword": "New password",
+      "confirmPassword": "Confirm new password",
+      "passwordHint": "Min. 12 chars, with at least 3 types: lowercase, uppercase, digit, special character.",
+      "submit": "Update",
+      "required": "Please fill all fields.",
+      "mismatch": "Confirmation does not match the new password.",
+      "mvpUnavailable": "MVP UI: password change will be connected to backend in a dedicated batch (endpoint not exposed)."
+    }
+  },
+  "common": {
+    "loading": "Loading...",
+    "error": "An error occurred",
+    "placeholder": "Placeholder screen (SPA foundation)",
+    "comingSoon": "Functional implementation planned in next batches.",
+    "logout": "Logout",
+    "changePassword": "Change my password",
+    "close": "Close",
+    "refresh": "Refresh",
+    "updatedJustNow": "Updated just now",
+    "legend": "Status legend",
+    "cancel": "Cancel"
+  },
+  "supervision": {
+    "title": "Database fleet",
+    "subtitle": "Oracle database supervision inventory",
+    "loading": "Loading database fleet...",
+    "views": {
+      "cards": "Cards",
+      "table": "Table"
+    },
+    "summary": {
+      "park": "Fleet",
+      "auto": "Auto monitored",
+      "onDemand": "On-demand"
+    },
+    "filters": {
+      "search": "Search by name, IP, service…",
+      "environment": "Filter by environment",
+      "supervision": "Filter by supervision status",
+      "all": "All",
+      "prod": "PROD",
+      "test": "TEST",
+      "dev": "DEV",
+      "auto": "Auto monitored",
+      "onDemand": "On-demand",
+      "allTitle": "Reset all filters (show full fleet)",
+      "autoTitle": "Show only automatically monitored databases",
+      "onDemandTitle": "Show on-demand monitored databases"
+    },
+    "status": {
+      "auto": "Auto monitored",
+      "onDemand": "On-demand",
+      "disabled": "Disabled"
+    },
+    "collecte": {
+      "notConfigured": "Not configured",
+      "manualOnly": "On-demand",
+      "pending": "Pending",
+      "unknown": "Unknown"
+    },
+    "fields": {
+      "name": "Name",
+      "environment": "Environment",
+      "endpoint": "Host:Port",
+      "host": "Host / IP",
+      "port": "Port",
+      "service": "Service",
+      "user": "Oracle user",
+      "password": "Password",
+      "status": "Supervision",
+      "collecte": "Collect",
+      "score": "Score",
+      "lastCheck": "Last check",
+      "lastCollection": "Last collection",
+      "actions": "Actions",
+      "description": "Description",
+      "dbHost": "Server name",
+      "lastUsed": "Last used",
+      "usedJustNow": "Used just now",
+      "envShort": "Env",
+      "server": "Server"
+    },
+    "actions": {
+      "refresh": "Refresh",
+      "newConnection": "New connection",
+      "retry": "Retry",
+      "testConnection": "Test connection",
+      "save": "Save",
+      "cancel": "Cancel",
+      "openDashboard": "Live dashboard",
+      "menu": "Connection actions",
+      "connect": "Connect",
+      "export": "Export"
+    },
+    "footer": {
+      "legend": "Status legend",
+      "updated": "Updated just now",
+      "brand": "oradbmon"
+    },
+    "empty": {
+      "title": "No database in fleet",
+      "description": "Add an Oracle connection to start MVP supervision (on-demand tests/collection)."
+    },
+    "enrollment": {
+      "title": "New Connection",
+      "subtitle": "Connect an Oracle database to monitor",
+      "envPlaceholder": "Select environment",
+      "keepInInventory": "Keep this database in my inventory",
+      "testSuccess": "Connection successful.",
+      "testFailed": "Connection test failed.",
+      "saveFailed": "Unable to save connection.",
+      "sysdba": "Connect as SYSDBA",
+      "helpAccount": "Prefer a dedicated supervision account.",
+      "errors": {
+        "nameRequired": "Connection name is required.",
+        "hostRequired": "Host/IP is required.",
+        "serviceRequired": "Oracle service name is required.",
+        "usernameRequired": "Oracle username is required.",
+        "passwordRequired": "Oracle password is required.",
+        "portInvalid": "Port must be between 1 and 65535."
+      },
+      "nameLabel": "Connection name",
+      "namePlaceholder": "Production Oracle",
+      "hostLabel": "Host",
+      "hostPlaceholder": "srv-oracle-prod or 192.168.1.100",
+      "portLabel": "Port",
+      "serviceLabel": "Service",
+      "servicePlaceholder": "ORCL",
+      "userLabel": "User",
+      "userPlaceholder": "system",
+      "environmentLabel": "Environment",
+      "passwordLabel": "Password",
+      "sysdbaHint": "Check only if this account has SYSDBA/SYSOPER privileges",
+      "accountTitle": "Dedicated supervision account (recommended)",
+      "accountHint": "Best practice: monitor with a dedicated read-only account rather than SYS or an application account.",
+      "accountDetails": "Create a user with minimal monitoring privileges (e.g., SELECT_CATALOG_ROLE/read-only rights) according to your security policy.",
+      "keepInInventoryHint": "Connection and credentials (encrypted) are kept — you can monitor this database at any time."
+    },
+    "mvpNote": "MVP: metrics, automatic collection and retention are postponed. Test/collection actions are on-demand.",
+    "env": {
+      "dev": "Development",
+      "test": "Test",
+      "prod": "Production"
+    },
+    "table": {
+      "title": "Oracle databases (Table view) – {count} connections",
+      "rowsPerPage": "Rows per page",
+      "count": "{count} of {count} connections"
+    }
+  },
+  "alertsHistory": {
+    "title": "Alert history",
+    "subtitle": "Alerts raised by oradbmon supervision — distinct from Oracle alert.log.",
+    "howItWorks": "How do alerts work?",
+    "helpText": "Supervision alerts are generated by oradbmon during checks/collections. This view will be connected to real data in a later functional batch.",
+    "exportTitle": "Export filtered result as Excel (CSV)",
+    "exportExcel": "Export Excel",
+    "refresh": "Refresh",
+    "reset": "Reset",
+    "status": {
+      "all": "All",
+      "active": "Active",
+      "resolved": "Resolved"
+    },
+    "filters": {
+      "search": "Search (database, message, rule)…",
+      "searchAria": "Search alert history",
+      "base": "Database",
+      "allBases": "All databases",
+      "perPage": "Per page",
+      "severity": "Severity",
+      "period": "Period"
+    },
+    "severity": {
+      "critical": "Critical",
+      "warning": "Warning",
+      "info": "Info"
+    },
+    "period": {
+      "24h": "24 h",
+      "7d": "7 d",
+      "30d": "30 d",
+      "all": "All",
+      "custom": "Custom"
+    },
+    "counts": {
+      "active": "{count} active",
+      "resolved": "{count} resolved"
+    },
+    "empty": {
+      "title": "No alerts — all clear",
+      "description": "No supervision alerts for this filter. Alerts will appear here as soon as a database reports an issue."
+    }
+  },
+  "alertLogAnalysis": {
+    "heroTitle": "Advanced Oracle Analysis",
+    "heroSubtitle": "Automated diagnosis of your Oracle alert.log files",
+    "heroDescription": "Automated diagnosis of Oracle alert.log files with recommendations based on official Oracle documentation and oradbmon proprietary classification.",
+    "dropTitle": "Drop your alert.log file here",
+    "formats": "Supported formats: .log, .txt, .out (max 100 MB)",
+    "browse": "Browse files",
+    "privacyNote": "oradbmon installs directly on your servers — your alert.log files stay in your network (no external transmission)",
+    "features": {
+      "multiVersion": {
+        "title": "Smart multi-version analysis",
+        "description": "Automatic multi-version Oracle analysis (11g to 23ai) with error code extraction and classification fallback for broad coverage"
+      },
+      "knowledge": {
+        "title": "Oracle + DIAG-LONG knowledge base",
+        "description": "160+ documented Oracle codes (official codes + oradbmon DIAG-LONG subcategories) with links to Oracle documentation"
+      },
+      "grouping": {
+        "title": "Intelligent grouping",
+        "description": "Massive noise compaction: groups repeated occurrences into unique alerts while preserving exact counts"
+      },
+      "onPremise": {
+        "title": "On-premise deployment",
+        "description": "oradbmon installs directly on your servers — your alert.log files stay in your network (no external transmission)."
+      }
+    },
+    "guide": {
+      "title": "How to retrieve your alert.log file?",
+      "subtitle": "Show the alert.log retrieval guide",
+      "body": "On the target database, identify the diagnostic directory then retrieve the alert.log file for the instance. SQL example:"
+    },
+    "cta": {
+      "title": "Ready to start?",
+      "description": "Import your alert.log file to start automated analysis",
+      "button": "Analyze my alert.log file"
+    },
+    "whyTitle": "Why oradbmon"
+  },
+  "settingsPage": {
+    "title": "Settings",
+    "subtitle": "oradbmon application configuration.",
+    "mail": {
+      "title": "Mail",
+      "desc": "SMTP server used to send alert emails.",
+      "configNote": "These settings come from installation configuration. Save them to manage from this page.",
+      "enable": "Enable email alerting",
+      "enableDesc": "When enabled, oradbmon automatically sends supervision alerts to recipients below.",
+      "server": "Server",
+      "port": "Port",
+      "user": "User",
+      "password": "Password",
+      "tls": "TLS encryption",
+      "tlsAuto": "Automatic (recommended)",
+      "tlsRequired": "Required",
+      "tlsOff": "Disabled",
+      "tlsHint": "Automatic fits most servers; choose Required if a password is used.",
+      "sender": "Sender",
+      "lang": "Email language",
+      "langHint": "Email language is independent from the interface language.",
+      "recipients": "Recipients",
+      "recipientsHint": "Separate addresses with commas.",
+      "daily": "Daily email report",
+      "dailyDesc": "A daily summary (oradbmon status, fleet, last 24h alerts) sent to recipients above. If the report does not arrive as expected, check oradbmon.",
+      "sendNow": "Send report now",
+      "sendNowDesc": "Immediate send to test recipient below — no effect on scheduled send.",
+      "testTo": "Send test email to",
+      "testToHint": "Test address remembered on this device — not added to recipients.",
+      "testButtonsHint": "Test buttons send an immediate request even if alerting is disabled — they only validate configuration.",
+      "check": "Check connection",
+      "test": "Send test email",
+      "cancel": "Cancel",
+      "save": "Save",
+      "mvpNote": "MVP UI: SMTP/license actions are not yet connected to backend."
+    },
+    "license": {
+      "title": "License",
+      "desc": "oradbmon product license.",
+      "status": "Status",
+      "valid": "Valid",
+      "edition": "Edition",
+      "evaluation": "Evaluation",
+      "customer": "Customer",
+      "expiry": "Expiration",
+      "instances": "Covered instances",
+      "features": "Features",
+      "pasteKey": "Paste your license key",
+      "activate": "Activate"
+    },
+    "health": {
+      "title": "oradbmon health",
+      "desc": "Application self-monitoring.",
+      "operational": "Operational",
+      "status": "Status",
+      "version": "Version",
+      "uptime": "Up since",
+      "database": "Database",
+      "dbOk": "Operational",
+      "migrations": "Migrations",
+      "migrationsOk": "Up to date",
+      "collector": "Collector",
+      "collectorActive": "Active",
+      "collectorHeartbeat": "· last heartbeat a few seconds ago",
+      "mailQueue": "Email queue",
+      "mailQueueOk": "Normal",
+      "lastCheck": "Last check: 12:47:15",
+      "refresh": "Refresh"
+    },
+    "journal": {
+      "title": "Send journal",
+      "desc": "Recent notification emails emitted by oradbmon.",
+      "empty": "No sends recorded.",
+      "lastCheck": "Last check: 12:47:15",
+      "viewAll": "View full journal",
+      "refresh": "Refresh"
+    }
+  },
+  "usersPage": {
+    "title": "Users",
+    "subtitle": "Manage accounts that access oradbmon.",
+    "newUser": "New user",
+    "mvpNote": "MVP UI: layout/mockup aligned. User management actions will be connected to backend in a dedicated batch (users API not exposed).",
+    "you": "you",
+    "active": "Active",
+    "inactive": "Inactive",
+    "cannotChangeOwnRole": "You cannot change your own role.",
+    "columns": {
+      "username": "Username",
+      "name": "Name",
+      "role": "Role",
+      "active": "Active",
+      "lastLogin": "Last login",
+      "actions": "Actions"
+    },
+    "roles": {
+      "admin": "Administrator",
+      "operator": "Operator",
+      "viewer": "Viewer"
+    },
+    "actions": {
+      "reset": "Reset",
+      "disable": "Disable",
+      "delete": "Delete"
+    },
+    "dialog": {
+      "title": "New user",
+      "subtitle": "Create an oradbmon access account.",
+      "username": "Username",
+      "displayName": "Display name (optional)",
+      "password": "Password",
+      "passwordHint": "Min. 12 characters, including at least 3 types: lowercase, uppercase, digit, special character.",
+      "forceChange": "Force password change at first login",
+      "forceChangeHint": "Uncheck for a service account.",
+      "role": "Role",
+      "cancel": "Cancel",
+      "create": "Create account"
+    }
+  },
+  "supervisionOverview": {
+    "navigation": "Navigation",
+    "backToPark": "Back to fleet",
+    "healthScore": "Health score",
+    "lastUpdate": "Updated",
+    "collection": "Refresh mode",
+    "manual": "Manual",
+    "notAvailable": "Not available (MVP)",
+    "mvpBanner": "MVP overview: connectivity/status information is real. Detailed Oracle metrics, domain scores, advanced alerts and recommendations will be connected in collection/scheduler batches.",
+    "collect": {
+      "title": "Collection in progress",
+      "collecting": "Collecting database data",
+      "processing": "Processing and preparing dashboard",
+      "stepCollect": "Collection",
+      "stepProcess": "Processing",
+      "stepDashboard": "Dashboard",
+      "missingTarget": "Missing target."
+    },
+    "nav": {
+      "overview": "Overview",
+      "performance": "Performance",
+      "capacity": "Capacity",
+      "process": "Processes",
+      "journaling": "Journaling",
+      "waits": "Waits",
+      "locks": "Locks",
+      "jobs": "Jobs Oracle",
+      "files": "Files",
+      "objects": "Objects",
+      "backups": "Backups",
+      "alertLog": "Oracle alerts",
+      "security": "Security",
+      "licenses": "Licenses",
+      "recommendations": "Recommendations"
+    },
+    "executive": {
+      "title": "Executive summary",
+      "posture": "Global posture",
+      "mvpDesc": "Detailed indicators will be computed after full Oracle collection is enabled.",
+      "immediate": "Immediate",
+      "priority": "Priority",
+      "watch": "Watch"
+    },
+    "availability": {
+      "title": "Availability",
+      "lastCheck": "Last check"
+    },
+    "risk": {
+      "title": "Risk level",
+      "mvpDesc": "Risk calculation available with full metrics."
+    },
+    "domains": {
+      "title": "Quick access to supervision domains",
+      "subtitle": "Detailed domains will be enabled as collections are implemented.",
+      "pending": "Detailed collection coming (MVP)."
+    },
+    "tablespaces": {
+      "title": "Tablespaces to watch",
+      "mvp": "Requires capacity collection."
+    },
+    "sessions": {
+      "title": "Oracle user sessions",
+      "mvp": "Requires performance/session collection."
+    },
+    "alerts": {
+      "title": "Critical alerts 24h",
+      "mvp": "Requires alerts/log collection."
+    }
+  }
+}

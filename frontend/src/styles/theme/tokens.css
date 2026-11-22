@@ -1,0 +1,55 @@
+/* oradbmon UI theme tokens (aligned to UI_maquette direction)
+ * Shell/layout/navigation primitives for MVP foundation.
+ * Keep tokens centralized so PrimeVue components and custom views can stay consistent.
+ */
+:root {
+  /* Brand */
+  --oradbmon-brand-red: #ef4444;
+  --oradbmon-brand-orange: #f97316;
+  --oradbmon-brand-gradient: linear-gradient(90deg, var(--oradbmon-brand-red), var(--oradbmon-brand-orange));
+
+  /* Surfaces / text */
+  --oradbmon-bg: #f9fafb;
+  --oradbmon-surface: #ffffff;
+  --oradbmon-surface-muted: #f3f4f6;
+  --oradbmon-border: #e5e7eb;
+  --oradbmon-border-strong: #d1d5db;
+  --oradbmon-text: #111827;
+  --oradbmon-text-secondary: #4b5563;
+  --oradbmon-text-muted: #6b7280;
+
+  /* Sidebar (maquette-aligned dark shell) */
+  --oradbmon-sidebar-bg-start: #2d2926;
+  --oradbmon-sidebar-bg-end: #161513;
+  --oradbmon-sidebar-text: #f3f4f6;
+  --oradbmon-sidebar-muted: #9ca3af;
+  --oradbmon-sidebar-hover: rgba(249, 115, 22, 0.12);
+  --oradbmon-sidebar-active-bg: rgba(249, 115, 22, 0.16);
+  --oradbmon-sidebar-active-border: rgba(251, 146, 60, 0.45);
+
+  /* States */
+  --oradbmon-success: #16a34a;
+  --oradbmon-warning: #f59e0b;
+  --oradbmon-danger: #dc2626;
+  --oradbmon-info: #2563eb;
+
+  /* Radii / shadows / spacing */
+  --oradbmon-radius-xs: 6px;
+  --oradbmon-radius-sm: 8px;
+  --oradbmon-radius-md: 12px;
+  --oradbmon-radius-lg: 16px;
+  --oradbmon-shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.06);
+  --oradbmon-shadow-md: 0 8px 24px rgba(17, 24, 39, 0.08);
+  --oradbmon-focus-ring: 0 0 0 3px rgba(249, 115, 22, 0.2);
+
+  /* Layout */
+  --oradbmon-sidebar-width: 280px;
+  --oradbmon-header-height: 64px;
+  --oradbmon-content-max-width: 1440px;
+}
+
+/* PrimeVue-oriented CSS variable hooks (used by custom components/wrappers) */
+:root {
+  --p-primary-color: var(--oradbmon-brand-orange);
+  --p-primary-contrast-color: #ffffff;
+}
