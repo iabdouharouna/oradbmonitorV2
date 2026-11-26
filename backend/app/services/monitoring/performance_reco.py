@@ -139,6 +139,172 @@ def _script(*comments_and_body: str) -> str:
     return "\n".join(comments_and_body)
 
 
+# --- guided two-step scripts (verification Deynao block + application) ------
+#
+# Step 1 embeds Deynao's diagnostic script verbatim (byte-parity preserved as
+# a substring); step 2 is v2-only guidance so the DBA can apply the fix.
+# Divergence from Deynao: user-requested "verify AND apply" workflow.
+
+_VERIFY_HEADER_FR = "-- ═══ ÉTAPE 1/2 — VÉRIFICATION : confirmer le diagnostic ═══"
+_VERIFY_HEADER_EN = "-- ═══ STEP 1/2 — VERIFICATION: confirm the diagnosis ═══"
+_APPLY_HEADER_FR = "-- ═══ ÉTAPE 2/2 — APPLICATION : corriger la cause ═══"
+_APPLY_HEADER_EN = "-- ═══ STEP 2/2 — APPLICATION: fix the root cause ═══"
+
+
+def _guided_script(
+    verify_fr: str, verify_en: str, apply_fr: str, apply_en: str
+) -> tuple[str, str]:
+    """Wrap the Deynao verification block and a rule-specific application step."""
+    script_fr = (
+        f"{_VERIFY_HEADER_FR}\n{verify_fr}\n\n"
+        f"{_APPLY_HEADER_FR}\n{apply_fr}"
+    )
+    script_en = (
+        f"{_VERIFY_HEADER_EN}\n{verify_en}\n\n"
+        f"{_APPLY_HEADER_EN}\n{apply_en}"
+    )
+    return script_fr, script_en
+
+
+_APPLY_REACTIVITY_FR = """-- 1) SQL les plus longs (candidats à optimisation) :
+SELECT sql_id, ROUND(elapsed_time/GREATEST(executions,1)/1000000, 2) AS avg_elapsed_s,
+       executions, ROUND(cpu_time/1000000, 1) AS cpu_s, SUBSTR(sql_text, 1, 100) AS sql_text
+FROM (
+    SELECT sql_id, elapsed_time, executions, cpu_time, sql_text
+    FROM   v$sql
+    WHERE  executions > 0
+    ORDER BY elapsed_time DESC
+)
+WHERE ROWNUM <= 10;
+
+-- 2) Optimiser ces requêtes (index, réécriture, pagination) ou, si une session
+--    est bloquante et que l'arrêt est justifié, décommenter :
+-- ALTER SYSTEM KILL SESSION 'sid,serial#' IMMEDIATE;"""
+
+_APPLY_REACTIVITY_EN = """-- 1) Longest-running SQL (optimization candidates):
+SELECT sql_id, ROUND(elapsed_time/GREATEST(executions,1)/1000000, 2) AS avg_elapsed_s,
+       executions, ROUND(cpu_time/1000000, 1) AS cpu_s, SUBSTR(sql_text, 1, 100) AS sql_text
+FROM (
+    SELECT sql_id, elapsed_time, executions, cpu_time, sql_text
+    FROM   v$sql
+    WHERE  executions > 0
+    ORDER BY elapsed_time DESC
+)
+WHERE ROWNUM <= 10;
+
+-- 2) Tune these queries (indexes, rewrite, pagination) or, if one session is
+--    blocking and the kill is justified, uncomment:
+-- ALTER SYSTEM KILL SESSION 'sid,serial#' IMMEDIATE;"""
+
+_APPLY_PGA_FR = """-- 1) Choisir la cible conseillée dans v$pga_target_advice (Étape 1) :
+--    le plus petit facteur avec estd_overalloc_count = 0.
+-- 2) Appliquer à chaud (exemple 2G — adapter à la ligne conseillée) :
+-- ALTER SYSTEM SET pga_aggregate_target = 2G SCOPE=BOTH;
+-- 3) En parallèle, optimiser les requêtes coûteuses (tris/jointures volumineux)
+--    listées par la requête Étape 1 (workarea executions)."""
+
+_APPLY_PGA_EN = """-- 1) Pick the advised target in v$pga_target_advice (step 1):
+--    smallest factor with estd_overalloc_count = 0.
+-- 2) Apply online (2G example — adapt to the advised row):
+-- ALTER SYSTEM SET pga_aggregate_target = 2G SCOPE=BOTH;
+-- 3) In parallel, tune the expensive queries (large sorts/joins)
+--    listed by the step 1 query (workarea executions)."""
+
+_APPLY_BUFFER_FR = """-- 1) Créer un index sur les segments les plus lus (Étape 1) — exemple :
+-- CREATE INDEX <schema>.<table>_idx ON <table>(<colonnes_requises>);
+-- 2) Ou, si la SGA le permet (SHOW PARAMETER sga_target / db_cache_size),
+--    augmenter le Buffer Cache (exemple 2G, à adapter) :
+-- ALTER SYSTEM SET db_cache_size = 2G SCOPE=BOTH;"""
+
+_APPLY_BUFFER_EN = """-- 1) Create an index on the hottest segments (step 1) — example:
+-- CREATE INDEX <schema>.<table>_idx ON <table>(<columns>);
+-- 2) Or, if the SGA allows it (SHOW PARAMETER sga_target / db_cache_size),
+--    increase the Buffer Cache (2G example, adapt it):
+-- ALTER SYSTEM SET db_cache_size = 2G SCOPE=BOTH;"""
+
+_APPLY_IO_FR = """-- 1) SQL les plus gourmands en lectures disque :
+SELECT sql_id, disk_reads, executions,
+       ROUND(disk_reads/GREATEST(executions,1)) AS reads_per_exec,
+       SUBSTR(sql_text, 1, 100) AS sql_text
+FROM (
+    SELECT sql_id, disk_reads, executions, sql_text
+    FROM   v$sql
+    WHERE  disk_reads > 0
+    ORDER BY disk_reads DESC
+)
+WHERE ROWNUM <= 10;
+
+-- 2) Actions : optimiser ces SQL (index), améliorer le stockage (SSD/NVMe,
+--    SAN) ou augmenter le Buffer Cache (voir reco Buffer Cache)."""
+
+_APPLY_IO_EN = """-- 1) Most disk-read hungry SQL:
+SELECT sql_id, disk_reads, executions,
+       ROUND(disk_reads/GREATEST(executions,1)) AS reads_per_exec,
+       SUBSTR(sql_text, 1, 100) AS sql_text
+FROM (
+    SELECT sql_id, disk_reads, executions, sql_text
+    FROM   v$sql
+    WHERE  disk_reads > 0
+    ORDER BY disk_reads DESC
+)
+WHERE ROWNUM <= 10;
+
+-- 2) Actions: tune these SQL (indexes), improve storage (SSD/NVMe, SAN)
+--    or increase the Buffer Cache (see Buffer Cache reco)."""
+
+_APPLY_SQL_FR = """-- 1) SQL exécutés une seule fois avec littéraux (candidats bind variables) :
+SELECT sql_id, parse_calls, executions, SUBSTR(sql_text, 1, 200) AS sql_text
+FROM (
+    SELECT sql_id, parse_calls, executions, sql_text
+    FROM   v$sql
+    WHERE  executions <= 5
+    AND    parse_calls > 10
+    ORDER BY parse_calls DESC
+)
+WHERE ROWNUM <= 20;
+
+-- 2) Corriger l'application : remplacer les littéraux par des bind variables.
+--    Option temporaire à évaluer (partage de curseurs) :
+-- ALTER SYSTEM SET cursor_sharing = FORCE SCOPE=BOTH;"""
+
+_APPLY_SQL_EN = """-- 1) Single-execution SQL with literals (bind variable candidates):
+SELECT sql_id, parse_calls, executions, SUBSTR(sql_text, 1, 200) AS sql_text
+FROM (
+    SELECT sql_id, parse_calls, executions, sql_text
+    FROM   v$sql
+    WHERE  executions <= 5
+    AND    parse_calls > 10
+    ORDER BY parse_calls DESC
+)
+WHERE ROWNUM <= 20;
+
+-- 2) Fix the application: replace literals with bind variables.
+--    Temporary option to evaluate (cursor sharing):
+-- ALTER SYSTEM SET cursor_sharing = FORCE SCOPE=BOTH;"""
+
+_APPLY_CONTENTION_FR = """-- 1) Wait events en cours liés aux latches / buffer busy :
+SELECT w.event, w.p1, w.p2, w.p3, w.seconds_in_wait, w.sid, s.sql_id
+FROM   v$session_wait w
+LEFT JOIN v$session s ON w.sid = s.sid
+WHERE  w.event LIKE 'latch%'
+   OR  w.event LIKE 'buffer busy%'
+ORDER BY w.seconds_in_wait DESC;
+
+-- 2) Selon le latch concerné : réduire les accès concurrents (index sur les
+--    colonnes de "cache buffers chains", traitement par lots, répartition)."""
+
+_APPLY_CONTENTION_EN = """-- 1) Current wait events related to latches / buffer busy:
+SELECT w.event, w.p1, w.p2, w.p3, w.seconds_in_wait, w.sid, s.sql_id
+FROM   v$session_wait w
+LEFT JOIN v$session s ON w.sid = s.sid
+WHERE  w.event LIKE 'latch%'
+   OR  w.event LIKE 'buffer busy%'
+ORDER BY w.seconds_in_wait DESC;
+
+-- 2) Depending on the latch: reduce concurrent access (indexes on
+--    "cache buffers chains" columns, batching, spreading the load)."""
+
+
 # --- script metadata (requires/duration/prerequisites, verbatim FR + EN) ----
 
 _META_REACTIVITY: dict[str, Any] = {
@@ -337,6 +503,12 @@ def _reactivity_reco(
     ratio = aas / cpu_count
     if ratio <= 2:
         return None
+    script_fr, script_en = _guided_script(
+        _script("-- Top 10 sessions les plus actives", _TOP_SESSIONS_SQL),
+        _script("-- Top 10 most active sessions", _TOP_SESSIONS_SQL),
+        _APPLY_REACTIVITY_FR,
+        _APPLY_REACTIVITY_EN,
+    )
     return _make_reco(
         category="reactivity",
         view=view,
@@ -356,8 +528,8 @@ def _reactivity_reco(
         action_en=(
             "Identify consuming active sessions and optimize long-running queries"
         ),
-        script_fr=_script("-- Top 10 sessions les plus actives", _TOP_SESSIONS_SQL),
-        script_en=_script("-- Top 10 most active sessions", _TOP_SESSIONS_SQL),
+        script_fr=script_fr,
+        script_en=script_en,
         metadata=_META_REACTIVITY,
     )
 
@@ -385,6 +557,22 @@ def _pga_multipass_reco(
     if pct is None:
         return None
     sub = _sub_ratio(view, "PGA cache hit")
+    script_fr, script_en = _guided_script(
+        _script(
+            "-- Vérifier les exécutions workarea",
+            _WORKAREA_SQL,
+            "-- Recommandation PGA Oracle",
+            _PGA_ADVICE_SQL,
+        ),
+        _script(
+            "-- Check workarea executions",
+            _WORKAREA_SQL,
+            "-- Oracle PGA recommendation",
+            _PGA_ADVICE_SQL,
+        ),
+        _APPLY_PGA_FR,
+        _APPLY_PGA_EN,
+    )
     return _make_reco(
         category="memory",
         view=view,
@@ -392,11 +580,11 @@ def _pga_multipass_reco(
         title_fr="Opérations PGA multi-pass détectées",
         title_en="PGA multi-pass operations detected",
         description_fr=(
-            f"Des opérations utilisent plusieurs passes disque ({pct}% multi-pass). "
-            "Performance fortement dégradée."
+            f"Des opérations utilisent plusieurs passes disque ({pct:.2f}% "
+            "multi-pass). Performance fortement dégradée."
         ),
         description_en=(
-            f"Operations using multiple disk passes ({pct}% multi-pass). "
+            f"Operations using multiple disk passes ({pct:.2f}% multi-pass). "
             "Severely degraded performance."
         ),
         action_fr=(
@@ -408,18 +596,8 @@ def _pga_multipass_reco(
             "Evaluate PGA_AGGREGATE_TARGET increase via v$pga_target_advice and "
             "identify expensive queries (large sorts/joins) to optimize in parallel"
         ),
-        script_fr=_script(
-            "-- Vérifier les exécutions workarea",
-            _WORKAREA_SQL,
-            "-- Recommandation PGA Oracle",
-            _PGA_ADVICE_SQL,
-        ),
-        script_en=_script(
-            "-- Check workarea executions",
-            _WORKAREA_SQL,
-            "-- Oracle PGA recommendation",
-            _PGA_ADVICE_SQL,
-        ),
+        script_fr=script_fr,
+        script_en=script_en,
         metadata=_META_PGA,
     )
 
@@ -434,6 +612,22 @@ def _pga_onepass_reco(
     if pct is None or pct < 0.5:
         return None
     sub = _sub_ratio(view, "PGA cache hit")
+    script_fr, script_en = _guided_script(
+        _script(
+            "-- Vérifier les exécutions workarea",
+            _WORKAREA_SQL,
+            "-- Recommandation PGA Oracle",
+            _PGA_ADVICE_SQL,
+        ),
+        _script(
+            "-- Check workarea executions",
+            _WORKAREA_SQL,
+            "-- Oracle PGA recommendation",
+            _PGA_ADVICE_SQL,
+        ),
+        _APPLY_PGA_FR,
+        _APPLY_PGA_EN,
+    )
     return _make_reco(
         category="memory",
         view=view,
@@ -456,18 +650,8 @@ def _pga_onepass_reco(
             "Check v$pga_target_advice to evaluate if increasing "
             "PGA_AGGREGATE_TARGET would be beneficial"
         ),
-        script_fr=_script(
-            "-- Vérifier les exécutions workarea",
-            _WORKAREA_SQL,
-            "-- Recommandation PGA Oracle",
-            _PGA_ADVICE_SQL,
-        ),
-        script_en=_script(
-            "-- Check workarea executions",
-            _WORKAREA_SQL,
-            "-- Oracle PGA recommendation",
-            _PGA_ADVICE_SQL,
-        ),
+        script_fr=script_fr,
+        script_en=script_en,
         metadata=_META_PGA,
     )
 
@@ -480,6 +664,22 @@ def _buffer_reco(
     if view is None or buffer_hit is None or buffer_hit >= 80:
         return None
     sub = _sub_ratio(view, "Buffer cache hit")
+    script_fr, script_en = _guided_script(
+        _script(
+            "-- Vérifier les statistiques du Buffer Cache",
+            _BUFFER_POOL_SQL,
+            "-- Segments avec le plus de lectures physiques",
+            _SEGMENT_READS_SQL,
+        ),
+        _script(
+            "-- Check Buffer Cache statistics",
+            _BUFFER_POOL_SQL,
+            "-- Segments with the most physical reads",
+            _SEGMENT_READS_SQL,
+        ),
+        _APPLY_BUFFER_FR,
+        _APPLY_BUFFER_EN,
+    )
     return _make_reco(
         category="memory",
         view=view,
@@ -501,18 +701,8 @@ def _buffer_reco(
         action_en=(
             "Increase DB_CACHE_SIZE or add indexes on most accessed tables"
         ),
-        script_fr=_script(
-            "-- Vérifier les statistiques du Buffer Cache",
-            _BUFFER_POOL_SQL,
-            "-- Segments avec le plus de lectures physiques",
-            _SEGMENT_READS_SQL,
-        ),
-        script_en=_script(
-            "-- Check Buffer Cache statistics",
-            _BUFFER_POOL_SQL,
-            "-- Segments with the most physical reads",
-            _SEGMENT_READS_SQL,
-        ),
+        script_fr=script_fr,
+        script_en=script_en,
         metadata=_META_PGA,
     )
 
@@ -538,6 +728,12 @@ def _io_reco(
             f"Average latency: {latency}ms (target <5ms). I/O represents "
             f"{io_wait}% of waits."
         )
+    script_fr, script_en = _guided_script(
+        _script("-- Top 10 fichiers avec latence élevée", _FILE_LATENCY_SQL),
+        _script("-- Top 10 files with high latency", _FILE_LATENCY_SQL),
+        _APPLY_IO_FR,
+        _APPLY_IO_EN,
+    )
     return _make_reco(
         category="io",
         view=view,
@@ -554,12 +750,8 @@ def _io_reco(
             "Check storage (disks, SAN, NFS). Consider SSD/NVMe or increase "
             "Buffer Cache."
         ),
-        script_fr=_script(
-            "-- Top 10 fichiers avec latence élevée", _FILE_LATENCY_SQL
-        ),
-        script_en=_script(
-            "-- Top 10 files with high latency", _FILE_LATENCY_SQL
-        ),
+        script_fr=script_fr,
+        script_en=script_en,
         metadata=_META_IO,
     )
 
@@ -571,6 +763,12 @@ def _sql_reco(
     hard_parse = _num(_dict(performance.get("ratios")).get("hard_parse_pct"))
     if view is None or hard_parse is None or hard_parse <= 3:
         return None
+    script_fr, script_en = _guided_script(
+        _script("-- Requêtes avec hard parsing excessif", _HARD_PARSE_SQL),
+        _script("-- Queries with excessive hard parsing", _HARD_PARSE_SQL),
+        _APPLY_SQL_FR,
+        _APPLY_SQL_EN,
+    )
     return _make_reco(
         category="sql",
         view=view,
@@ -578,22 +776,18 @@ def _sql_reco(
         title_fr="Améliorer la réutilisation du code SQL",
         title_en="Improve SQL code reuse",
         description_fr=(
-            f"Hard parse ratio: {hard_parse}% (cible <3%). Utilisez des bind "
+            f"Hard parse ratio: {hard_parse:.1f}% (cible <3%). Utilisez des bind "
             "variables."
         ),
         description_en=(
-            f"Hard parse ratio: {hard_parse}% (target <3%). Use bind variables."
+            f"Hard parse ratio: {hard_parse:.1f}% (target <3%). Use bind variables."
         ),
         action_fr=(
             "Identifier les requêtes sans bind variables et modifier l'application"
         ),
         action_en="Identify queries without bind variables and modify application",
-        script_fr=_script(
-            "-- Requêtes avec hard parsing excessif", _HARD_PARSE_SQL
-        ),
-        script_en=_script(
-            "-- Queries with excessive hard parsing", _HARD_PARSE_SQL
-        ),
+        script_fr=script_fr,
+        script_en=script_en,
         metadata=_META_SQL,
     )
 
@@ -623,6 +817,12 @@ def _contention_reco(
     else:
         description_fr = f"Buffer busy: {buffer_busy}%."
         description_en = f"Buffer busy: {buffer_busy}%."
+    script_fr, script_en = _guided_script(
+        _script("-- Latches avec le plus de misses", _LATCH_SQL),
+        _script("-- Latches with the most misses", _LATCH_SQL),
+        _APPLY_CONTENTION_FR,
+        _APPLY_CONTENTION_EN,
+    )
     return _make_reco(
         category="contention",
         view=view,
@@ -635,8 +835,8 @@ def _contention_reco(
             "Identifier les latches en contention et optimiser les accès concurrents"
         ),
         action_en="Identify latches in contention and optimize concurrent access",
-        script_fr=_script("-- Latches avec le plus de misses", _LATCH_SQL),
-        script_en=_script("-- Latches with the most misses", _LATCH_SQL),
+        script_fr=script_fr,
+        script_en=script_en,
         metadata=_META_CONTENTION,
     )
 

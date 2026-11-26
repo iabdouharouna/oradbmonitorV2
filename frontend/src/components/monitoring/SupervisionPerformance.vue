@@ -550,6 +550,20 @@ const sortedRecommendations = computed(() =>
   [...recommendations.value].sort((a, b) => (SEVERITY_WEIGHT[severityKey(b)] ?? 0) - (SEVERITY_WEIGHT[severityKey(a)] ?? 0))
 )
 
+// Accordion for the guided SQL script panel (verification + application steps).
+const openScriptTitle = ref<string | null>(null)
+function toggleScript(title: string | null): void {
+  openScriptTitle.value = openScriptTitle.value === title ? null : title
+}
+async function copyRecoScript(script: string | null): Promise<void> {
+  if (!script) return
+  try {
+    await navigator.clipboard.writeText(script)
+  } catch {
+    /* clipboard unavailable — panel still shows the script */
+  }
+}
+
 const sgaComponents = computed(() => asRows(perf.value?.memory.components).map((c, index) => ({
   name: asString(c.name) ?? `Composant ${index + 1}`,
   size: asString(c.size) ?? asString(c.current_size_formatted) ?? '—',
@@ -991,7 +1005,14 @@ onMounted(() => {
                           <p class="reco-title">{{ rec.title ?? rec.category }}</p>
                           <p class="reco-desc">{{ rec.description ?? '—' }}</p>
                           <div class="reco-action-row"><span class="reco-action-label">Action recommandée:</span><span class="reco-action-val">{{ rec.action ?? '—' }}</span></div>
-                          <button v-if="rec.sql_script" type="button" class="reco-script-btn"><i class="pi pi-code" aria-hidden="true"></i><span>Voir le script SQL</span><i class="pi pi-chevron-down" aria-hidden="true"></i></button>
+                          <button v-if="rec.sql_script" type="button" class="reco-script-btn" :aria-expanded="openScriptTitle === (rec.title ?? '')" @click="toggleScript(rec.title ?? '')"><i class="pi pi-code" aria-hidden="true"></i><span>Voir le script SQL</span><i class="pi pi-chevron-down reco-script-chevron" :class="{ open: openScriptTitle === (rec.title ?? '') }" aria-hidden="true"></i></button>
+                          <div v-if="rec.sql_script && openScriptTitle === (rec.title ?? '')" class="reco-script-panel">
+                            <div class="reco-script-toolbar">
+                              <span class="reco-script-label">Script guidé — vérification puis application</span>
+                              <button type="button" class="reco-script-copy" title="Copier le script" aria-label="Copier le script" @click="copyRecoScript(rec.sql_script)"><i class="pi pi-copy" aria-hidden="true"></i></button>
+                            </div>
+                            <pre class="reco-script-pre">{{ rec.sql_script }}</pre>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1742,6 +1763,14 @@ ORDER BY last_call_et DESC;</pre></div></div></section>
 .reco-action-val{font-size:.75rem}
 .reco-script-btn{display:flex;align-items:center;gap:.25rem;margin-top:.75rem;appearance:none;border:0;background:transparent;padding:0;color:#ea580c;font-weight:500;font-size:.6875rem;cursor:pointer;transition:color .15s ease}
 .reco-script-btn:hover{color:#c2410c}
+.reco-script-chevron{transition:transform .15s ease;font-size:.625rem}
+.reco-script-chevron.open{transform:rotate(180deg)}
+.reco-script-panel{margin-top:.5rem;border:1px solid #fed7aa;border-radius:.5rem;overflow:hidden;background:#fff}
+.reco-script-toolbar{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.375rem .625rem;background:#fff7ed;border-bottom:1px solid #fed7aa}
+.reco-script-label{font-size:.6875rem;font-weight:600;color:#c2410c}
+.reco-script-copy{display:flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;appearance:none;border:1px solid #fed7aa;border-radius:.375rem;background:#fff;color:#ea580c;font-size:.6875rem;cursor:pointer;transition:background .15s ease}
+.reco-script-copy:hover{background:#ffedd5}
+.reco-script-pre{margin:0;padding:.625rem .75rem;max-height:16rem;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.6875rem;line-height:1.55;color:#1f2937;white-space:pre;text-align:left}
 /* Memory */
 .mem-top{display:flex;justify-content:space-between;align-items:center;font-size:.875rem;color:#4b5563;margin-bottom:.5rem}.mem-pct{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#ea580c;font-size:1rem}.mem-pct.good{color:#16a34a}
 .big-bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden}.big-bar div{height:100%;background:linear-gradient(90deg,#fb923c,#ea580c);border-radius:999px}.big-bar.good div{background:linear-gradient(90deg,#4ade80,#16a34a)}.big-bar.blue div{background:linear-gradient(90deg,#60a5fa,#2563eb)}

@@ -17,6 +17,40 @@ from app.services.monitoring.performance_reco import (
     build_performance_recommendations,
 )
 
+# Golden Deynao scripts (captured from the live API, byte-exact).
+DEYNAO_SQL_SCRIPT_FR = (
+    "-- Requêtes avec hard parsing excessif\n"
+    "SELECT sql_id, executions, parse_calls, parse_pct, sql_text\n"
+    "FROM (\n"
+    "    SELECT sql_id,\n"
+    "           executions,\n"
+    "           parse_calls,\n"
+    "           ROUND(parse_calls/GREATEST(executions,1)*100, 1) AS parse_pct,\n"
+    "           SUBSTR(sql_text, 1, 100)                          AS sql_text\n"
+    "    FROM   v$sql\n"
+    "    WHERE  parse_calls > 100\n"
+    "    AND    executions > 0\n"
+    "    ORDER BY parse_calls DESC\n"
+    ")\n"
+    "WHERE ROWNUM <= 20;"
+)
+DEYNAO_SQL_SCRIPT_EN = (
+    "-- Queries with excessive hard parsing\n"
+    "SELECT sql_id, executions, parse_calls, parse_pct, sql_text\n"
+    "FROM (\n"
+    "    SELECT sql_id,\n"
+    "           executions,\n"
+    "           parse_calls,\n"
+    "           ROUND(parse_calls/GREATEST(executions,1)*100, 1) AS parse_pct,\n"
+    "           SUBSTR(sql_text, 1, 100)                          AS sql_text\n"
+    "    FROM   v$sql\n"
+    "    WHERE  parse_calls > 100\n"
+    "    AND    executions > 0\n"
+    "    ORDER BY parse_calls DESC\n"
+    ")\n"
+    "WHERE ROWNUM <= 20;"
+)
+
 DEYNAO_KEYS = {
     "priority",
     "severity",
@@ -182,7 +216,7 @@ def test_pga_multipass_rule_fires_and_yields_info_priority():
     assert multipass[0]["title"] == "Opérations PGA multi-pass détectées"
     assert (
         multipass[0]["description"]
-        == "Des opérations utilisent plusieurs passes disque (5.0% multi-pass). "
+        == "Des opérations utilisent plusieurs passes disque (5.00% multi-pass). "
         "Performance fortement dégradée."
     )
     # PGA cache hit is full (10/10): Deynao's band mapping yields info.
@@ -340,6 +374,24 @@ def test_sql_rule_priority_high_when_component_is_hopeless():
     assert sql[0]["impact_score"] == 17  # 20 max - 3 earned
 
 
+def test_sql_rule_description_rounds_to_one_decimal_like_deynao():
+    """Deynao formats the description value to 1 decimal (live: 7.07 -> 7.1)."""
+    rows = _rows(
+        ratios={
+            "buffer_cache_hit_pct": 96.0,
+            "library_cache_hit_pct": 95.0,
+            "hard_parse_pct": 7.09,
+            "db_cpu_ratio_pct": 50.0,
+        }
+    )
+    sql = _by_category(rows, "sql")
+    assert len(sql) == 1
+    assert (
+        sql[0]["description"]
+        == "Hard parse ratio: 7.1% (cible <3%). Utilisez des bind variables."
+    )
+
+
 def test_sql_rule_silent_at_or_below_target():
     assert _by_category(
         _rows(
@@ -401,3 +453,56 @@ def test_contention_rule_combined_description():
         contention[0]["description"]
         == "Latch hit ratio: 98.0% (cible >99%). Buffer busy: 6.0%."
     )
+
+
+# --- guided two-step scripts (verification + application) --------------------
+
+
+def _all_firing_rows() -> list[dict[str, Any]]:
+    return _rows(
+        sysmetric=[{"metric_name": "Average Active Sessions", "value": 12.0}],
+        workarea={"optimal": 850, "onepass": 100, "multipass": 50},
+        ratios={
+            "buffer_cache_hit_pct": 70.0,
+            "library_cache_hit_pct": 95.0,
+            "hard_parse_pct": 7.9,
+            "db_cpu_ratio_pct": 50.0,
+        },
+        io_perf={"avg_latency_ms": 6.0, "io_wait_pct": 10.0},
+        latch={"hit_pct": 98.0},
+    )
+
+
+def test_every_script_guides_verification_and_application():
+    rows = _all_firing_rows()
+    assert len(rows) == 7, "the scenario must fire all seven rules"
+    for row in rows:
+        script = row["sql_script"]
+        assert "ÉTAPE 1/2 — VÉRIFICATION" in script, row["title"]
+        assert "ÉTAPE 2/2 — APPLICATION" in script, row["title"]
+        assert "STEP 1/2 — VERIFICATION" in row["sql_script_en"], row["title"]
+        assert "STEP 2/2 — APPLICATION" in row["sql_script_en"], row["title"]
+
+
+def test_verification_block_keeps_the_deynao_script_verbatim():
+    """The Deynao diagnostic script survives byte-identical inside step 1."""
+    rows = _rows()
+    sql = _by_category(rows, "sql")[0]
+    assert DEYNAO_SQL_SCRIPT_FR in sql["sql_script"]
+    assert DEYNAO_SQL_SCRIPT_EN in sql["sql_script_en"]
+
+
+def test_application_step_is_dynamic_per_rule():
+    """Each recommendation ships its own adapted application guidance."""
+    rows = _all_firing_rows()
+    scripts = [row["sql_script"] for row in rows]
+    # 7 rules but multipass/one-pass intentionally share the PGA script.
+    assert len(set(scripts)) == 6, "scripts must differ per rule family"
+    by_title = {row["title"]: row["sql_script"] for row in rows}
+    assert "ALTER SYSTEM KILL SESSION" in by_title["Optimiser la réactivité de la base"]
+    assert "pga_aggregate_target" in by_title["Opérations PGA multi-pass détectées"]
+    assert "pga_aggregate_target" in by_title["Opérations PGA one-pass détectées"]
+    assert "db_cache_size" in by_title["Buffer Cache à optimiser"]
+    assert "disk_reads" in by_title["Latence I/O élevée"]
+    assert "cursor_sharing" in by_title["Améliorer la réutilisation du code SQL"]
+    assert "v$session_wait" in by_title["Réduire la contention système"]
