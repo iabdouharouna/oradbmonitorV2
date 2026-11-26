@@ -158,6 +158,350 @@ export interface MonitoringSnapshotItem {
   created_at?: string | null
 }
 
+export interface SupervisionOverviewData {
+  global_health?: Record<string, any> | null
+  instance?: Record<string, any> | null
+  sessions?: Record<string, any> | null
+  top_sessions?: Array<Record<string, any>>
+  tablespaces?: Array<Record<string, any>>
+  alerts?: Record<string, any> | null
+  recommendations?: Record<string, any> | null
+  domains?: Record<string, Record<string, any>>
+  domain_cards?: Array<Record<string, any>>
+  score_domains?: Array<Record<string, any>>
+  score_info_domains?: Array<Record<string, any>>
+  executive?: Record<string, any> | null
+  [key: string]: any
+}
+
+/**
+ * Deynao-shaped Performance read model exposed as `latest.performance`.
+ *
+ * Every field mirrors `build_performance_state` in the backend parity module.
+ * Values the collectors never produce stay `null`/`[]` alongside an explicit
+ * `data_available` flag; genuinely open maps use `unknown` so consumers must
+ * narrow them before use.
+ */
+export interface SupervisionPerformanceFormattedSize {
+  value: number | null
+  unit: string
+  formatted: string | null
+  raw_mb: number | null
+}
+
+export interface SupervisionPerformanceSga {
+  current_mb: number | null
+  used_mb: number | null
+  free_mb: number | null
+  used_pct: number | null
+  free_pct: number | null
+  total_formatted: SupervisionPerformanceFormattedSize
+  used_formatted: SupervisionPerformanceFormattedSize
+  free_formatted: SupervisionPerformanceFormattedSize
+  summary_text: string
+  occupation_label: string
+  usage_label: string
+  target_mb: number | null
+  memory_target_mb: number | null
+  effective_target_mb: number | null
+  target_formatted: SupervisionPerformanceFormattedSize
+  memory_target_formatted: SupervisionPerformanceFormattedSize
+  effective_target_formatted: SupervisionPerformanceFormattedSize
+  max_mb: number | null
+  max_formatted: SupervisionPerformanceFormattedSize
+  alert_level: string
+  alert_message: string
+  data_available: boolean
+  total_source: string
+  free_source: string
+  components_source: string
+  calculation_note: string
+  warning: boolean
+  source: string
+}
+
+export interface SupervisionPerformanceWorkarea {
+  optimal_count: number | null
+  onepass_count: number | null
+  multipass_count: number | null
+  optimal_pct: number | null
+}
+
+export interface SupervisionPerformancePgaAdvisory {
+  current: {
+    target_mb: number | null
+    hit_pct: number | null
+    overalloc_count: number | null
+  }
+}
+
+export interface SupervisionPerformancePga {
+  allocated_mb: number | null
+  in_use_mb: number | null
+  target_mb: number | null
+  used_pct: number | null
+  data_available: boolean
+  calculation_method: string
+  limit_mb: number | null
+  limit_formatted: SupervisionPerformanceFormattedSize
+  has_limit: boolean
+  max_allocated_mb: number | null
+  freeable_mb: number | null
+  over_allocation_count: number | null
+  cache_hit_pct: number | null
+  allocated_formatted: SupervisionPerformanceFormattedSize
+  target_formatted: SupervisionPerformanceFormattedSize
+  in_use_formatted: SupervisionPerformanceFormattedSize
+  freeable_formatted: SupervisionPerformanceFormattedSize
+  max_allocated_formatted: SupervisionPerformanceFormattedSize
+  summary_text: string
+  occupation_label: string
+  usage_label: string
+  alert_level: string
+  alert_message: string
+  workarea: SupervisionPerformanceWorkarea
+  advisory: SupervisionPerformancePgaAdvisory
+  /** Raw collector warnings mentioning PGA; shape is not normalized. */
+  recommendations: unknown[]
+}
+
+export interface SupervisionPerformanceMemory {
+  sga: SupervisionPerformanceSga
+  pga: SupervisionPerformancePga
+  /** Not collected by v2; always empty until a collector provides it. */
+  components: unknown[]
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceSessionCounts {
+  total: number | null
+  active: number | null
+  inactive: number | null
+  truly_active: number | null
+  waiting: number | null
+  max_sessions: number | null
+  usage_pct: number | null
+  monitoring_excluded: number | null
+  filter_fallback: boolean | null
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceSessionRow {
+  sid: number | string | null
+  username: string | null
+  program: string | null
+  event: string | null
+  wait_class: string | null
+  seconds_in_wait: number | null
+  sql_id: string | null
+}
+
+export interface SupervisionPerformanceSessions {
+  current: SupervisionPerformanceSessionCounts
+  /** Not collected by v2; open map of session-type counts. */
+  by_type: Record<string, unknown>
+  top_consumers: SupervisionPerformanceSessionRow[]
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceCpuUsage {
+  host_cpu_pct: number | null
+  cpu_usage_per_sec: number | null
+  db_cpu_ratio: number | null
+  db_wait_ratio: number | null
+  no_db_time: boolean
+  data_available: boolean
+  source: string
+  client_mode: boolean
+  detection_method: string | null
+  oracle_hostname: string | null
+  local_hostname: string | null
+}
+
+export interface SupervisionPerformanceAdvancedMetrics {
+  aas: number | null
+  cpu_count: number | null
+  aas_ratio: number | null
+  db_time_per_sec: number | null
+  uptime_seconds: number | null
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceTopSql {
+  sql_id: string | null
+  sql_text: string | null
+  schema: string | null
+  executions: number | null
+  cpu_seconds: number | null
+  elapsed_seconds: number | null
+}
+
+export interface SupervisionPerformanceWaitClassRow {
+  class: string | null
+  time_seconds: number | null
+  waits: number | null
+  pct: number | null
+}
+
+export interface SupervisionPerformanceWaitClasses {
+  breakdown: SupervisionPerformanceWaitClassRow[]
+  total_wait_time_sec: number | null
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceTopSessions {
+  sessions: SupervisionPerformanceSessionRow[]
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceCpu {
+  usage: SupervisionPerformanceCpuUsage
+  top_sql: SupervisionPerformanceTopSql[]
+  advanced_metrics: SupervisionPerformanceAdvancedMetrics
+  wait_classes: SupervisionPerformanceWaitClasses
+  top_sessions: SupervisionPerformanceTopSessions
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceIoStats {
+  physical_reads: number | null
+  physical_writes: number | null
+  logical_reads: number | null
+  cache_hit_ratio: number | null
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceIo {
+  stats: SupervisionPerformanceIoStats
+  /** Not collected by v2; always empty until a collector provides it. */
+  top_segments: unknown[]
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceCacheEntry {
+  hit_ratio: number | null
+  status: string
+}
+
+export interface SupervisionPerformanceBufferCache extends SupervisionPerformanceCacheEntry {
+  logical_reads: number | null
+  physical_reads: number | null
+}
+
+export interface SupervisionPerformanceLibraryCache extends SupervisionPerformanceCacheEntry {
+  pins: number | null
+  hits: number | null
+  reloads: number | null
+}
+
+export interface SupervisionPerformanceCache {
+  buffer_cache: SupervisionPerformanceBufferCache
+  library_cache: SupervisionPerformanceLibraryCache
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceMetrics {
+  transactions_per_sec: number | null
+  executions_per_sec: number | null
+  commits_per_sec: number | null
+  rollbacks_per_sec: number | null
+  avg_active_sessions: number | null
+  db_time_per_sec: number | null
+  data_available: boolean
+}
+
+export interface SupervisionPerformanceRecommendation {
+  priority: string
+  severity: string
+  category: string
+  title: string | null
+  description: string | null
+  action: string | null
+  /** Ready-to-run SQL script, FR comments (Deynao rule-engine parity). */
+  sql_script: string | null
+  /** Open metadata map: prerequisites, duration, min Oracle version… */
+  sql_script_metadata: Record<string, unknown>
+  /** Deynao payload key for the same metadata map. */
+  script_metadata?: Record<string, unknown>
+  impact_score: number | null
+  impact_global: number | null
+  /** planned | monitoring | info — derived from the priority band. */
+  action_type?: string
+  /** EN variant of the SQL script (Deynao ships both). */
+  sql_script_en?: string | null
+}
+
+export interface SupervisionPerformanceBaremeDetail {
+  label: string
+  value: unknown
+  points: number | null
+  max_points: number
+  band: string
+}
+
+export interface SupervisionPerformanceBreakdownCategory {
+  score: number | null
+  /** Barème maximum actually available for the category (missing metrics excluded). */
+  max_score?: number | null
+  available: boolean
+  status: string
+  /** Raw metrics for the category; shape varies per category. */
+  metrics: Record<string, unknown>
+  /** Per-sub-criterion points and applied barème band. */
+  details?: SupervisionPerformanceBaremeDetail[]
+}
+
+export interface SupervisionPerformanceBreakdown {
+  reactivity: SupervisionPerformanceBreakdownCategory
+  memory: SupervisionPerformanceBreakdownCategory
+  io: SupervisionPerformanceBreakdownCategory
+  sql: SupervisionPerformanceBreakdownCategory
+  contention: SupervisionPerformanceBreakdownCategory
+}
+
+export interface SupervisionPerformancePedagogy {
+  title: string
+  title_en: string
+  description: string
+  description_en: string
+  score_note: string
+  score_note_en: string
+  breakdown_note: string
+  breakdown_note_en: string
+}
+
+export interface SupervisionPerformanceHealthIndicators {
+  performance_score: number | null
+  data_quality: string
+  /** Deynao epoch seconds (float), not an ISO string. */
+  score_computed_at: number
+  performance_breakdown: SupervisionPerformanceBreakdown
+  performance_pedagogy: SupervisionPerformancePedagogy
+}
+
+export interface SupervisionPerformanceCoverage {
+  sources_total: number
+  sources_available: number
+  sources_unavailable: string[]
+  unavailable_reasons: Record<string, string>
+  coverage_state: string
+}
+
+export interface SupervisionPerformanceData {
+  memory: SupervisionPerformanceMemory
+  sessions: SupervisionPerformanceSessions
+  cpu: SupervisionPerformanceCpu
+  io: SupervisionPerformanceIo
+  cache: SupervisionPerformanceCache
+  performance_metrics: SupervisionPerformanceMetrics
+  recommendations: SupervisionPerformanceRecommendation[]
+  health_indicators: SupervisionPerformanceHealthIndicators
+  verdict_capped_attention: boolean
+  verdict_cap_reason: string | null
+  verdict_cap_components: string[]
+  coverage: SupervisionPerformanceCoverage
+}
+
 export interface LatestTargetState {
   target_id: string
   target?: Record<string, unknown> | null
@@ -168,6 +512,9 @@ export interface LatestTargetState {
   score?: number | null
   score_label?: string | null
   latest_snapshot?: MonitoringSnapshotItem | Record<string, unknown> | null
+  latest_by_domain?: Record<string, MonitoringSnapshotItem | Record<string, unknown>> | null
+  overview?: SupervisionOverviewData | null
+  performance?: SupervisionPerformanceData | null
   reachable?: boolean | null
   status_source?: string | null
   freshness_note?: string | null

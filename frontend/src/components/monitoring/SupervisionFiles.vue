@@ -1,149 +1,33 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import Dialog from 'primevue/dialog'
+import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
-import spfileData from '@/data/spfileParams.json'
-
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
-type Tab='overview'|'analysis'|'audit'|'help'
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, domainSnapshot, dbVersion, uptimeLabel } = d
+type Tab='overview'|'datafiles'|'redo'|'control'|'help'
 const tab = ref<Tab>('overview')
-const spfileOpen = ref(false)
-const spfileTab = ref<'overview'|'params'|'critical'|'pedagogy'>('overview')
-const categories = [
-  {id:'system',label:'Système',count:3,size:'39 MB',state:'OK',files:[{n:'spfileFREE.ora',p:'/opt/oracle/product/26ai/dbhomeFree/dbs/spfileFREE.ora',s:'5.5 MB',st:'OK'},{n:'control01.ctl',p:'/opt/oracle/oradata/FREE/control01.ctl',s:'17.9 MB',st:'OK'},{n:'control02.ctl',p:'/opt/oracle/oradata/FREE/control02.ctl',s:'17.9 MB',st:'OK'}]},
-  {id:'data',label:'Données',count:4,size:'1.7 GB',state:'OK',files:[{n:'system01.dbf',p:'/opt/oracle/oradata/FREE/FREEPDB1/system01.dbf',s:'370 MB',st:'OK'},{n:'sysaux01.dbf',p:'/opt/oracle/oradata/FREE/FREEPDB1/sysaux01.dbf',s:'960 MB',st:'OK'},{n:'undotbs01.dbf',p:'/opt/oracle/oradata/FREE/FREEPDB1/undotbs01.dbf',s:'210 MB',st:'OK'},{n:'users01.dbf',p:'/opt/oracle/oradata/FREE/FREEPDB1/users01.dbf',s:'170 MB',st:'OK'}]},
-  {id:'redo',label:'Journaux',count:3,size:'600 MB',state:'OK',files:[{n:'redo01.log',p:'/opt/oracle/oradata/FREE/redo01.log',s:'200 MB',st:'OK'},{n:'redo02.log',p:'/opt/oracle/oradata/FREE/redo02.log',s:'200 MB',st:'OK'},{n:'redo03.log',p:'/opt/oracle/oradata/FREE/redo03.log',s:'200 MB',st:'OK'}]},
-  {id:'temp',label:'Temporaires',count:1,size:'17.1 GB',state:'OK',files:[{n:'temp01.dbf',p:'/opt/oracle/oradata/FREE/FREEPDB1/temp01.dbf',s:'17.1 GB',st:'OK'}]},
-]
-const selectedCat = ref(categories[0])
-function openCat(c:any){ selectedCat.value=c; tab.value='analysis' }
-
-type SpParam = { name: string; value: string; isdefault: boolean; desc: string; cat: string }
-const spfileParams = (spfileData as any).params as SpParam[]
-const paramCats = (spfileData as any).categories as {n:string;v:number}[]
-const spfileTotal = (spfileData as any).total as number
-const spfileModifiedCount = (spfileData as any).modified as number
-const spfileDefaultCount = spfileTotal - spfileModifiedCount
-
-const paramSearch = ref('')
-const paramFilter = ref<'all'|'modified'|'default'>('all')
-const paramCatFilter = ref('all')
-const paramPage = ref(1)
-const paramPageSize = 50
-const filteredParams = computed(() => {
-  const q = paramSearch.value.trim().toLowerCase()
-  return spfileParams.filter(p => {
-    if (paramFilter.value === 'modified' && p.isdefault) return false
-    if (paramFilter.value === 'default' && !p.isdefault) return false
-    if (paramCatFilter.value !== 'all' && p.cat !== paramCatFilter.value) return false
-    if (!q) return true
-    return p.name.toLowerCase().includes(q) || p.value.toLowerCase().includes(q) || p.desc.toLowerCase().includes(q) || p.cat.toLowerCase().includes(q)
-  })
-})
-const paramTotalPages = computed(() => Math.max(1, Math.ceil(filteredParams.value.length / paramPageSize)))
-const pagedParams = computed(() => filteredParams.value.slice((paramPage.value - 1) * paramPageSize, paramPage.value * paramPageSize))
-watch([paramSearch, paramFilter, paramCatFilter], () => { paramPage.value = 1 })
-watch(spfileOpen, (v) => { if (v) { paramPage.value = 1; paramSearch.value = ''; paramFilter.value = 'all'; paramCatFilter.value = 'all'; spfileTab.value = 'overview' } })
-
-const criticalNames = ['audit_trail','cursor_sharing','db_recovery_file_dest_size','open_cursors','optimizer_mode','pga_aggregate_target','processes','sessions','sga_target','undo_retention']
-const criticalParams = computed(() => criticalNames.map(n => spfileParams.find(p => p.name === n)).filter(Boolean) as SpParam[])
-const maxCat = computed(() => Math.max(1, ...paramCats.map(c => c.v)))
+const snap = computed(() => domainSnapshot('storage'))
+const hasReal = computed(() => snap.value?.status === 'success')
+const payload = computed(() => (snap.value?.payload as any) || {})
+const datafiles = computed(() => (payload.value.datafiles as any[] || []))
+const redo = computed(() => (payload.value.redo_logs as any[] || []))
+const controlfiles = computed(() => (payload.value.controlfiles as any[] || []))
+const db = computed(() => payload.value.database || {})
 </script>
 <template>
-  <SupervisionDetailShell active-id="fichiers" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Fichiers Critiques Oracle</h2><p class="intro-sub">Infrastructure fichiers critiques Oracle : SPFILE, control files, redo logs, datafiles</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Score des Fichiers</div><div class="sb-value warn">85%</div></div><button class="ghost-btn" disabled><i class="pi pi-file-excel"></i><span>CSV</span></button><button class="ghost-btn" disabled><i class="pi pi-file-pdf"></i><span>PDF</span></button></div></section>
-    <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-green clickable" @click="spfileOpen=true"><div class="kpi-top"><div class="kpi-label">SPFILE</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value sm">✓</div><div class="kpi-icon-box green"><i class="pi pi-cog"></i></div></div><div class="kpi-sub">Config persistante — cliquer pour voir</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Control Files</div><span class="kpi-tag warn">À renforcer</span></div><div class="kpi-main-row"><div class="kpi-value">2</div><div class="kpi-icon-box amber"><i class="pi pi-shield"></i></div></div><div class="kpi-sub">Recommandé ≥3</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Groupes Redo</div><span class="kpi-tag warn">Surveiller</span></div><div class="kpi-main-row"><div class="kpi-value">3</div><div class="kpi-icon-box amber"><i class="pi pi-sync"></i></div></div><div class="kpi-sub">Non multiplexé</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Autoextend</div><span class="kpi-tag good">Protection complète</span></div><div class="kpi-main-row"><div class="kpi-value">100%</div><div class="kpi-icon-box green"><i class="pi pi-check-circle"></i></div></div><div class="kpi-sub">4/4 fichiers</div></article>
+  <SupervisionDetailShell active-id="fichiers" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','storage'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
+    <section class="page-intro panel"><div><h2 class="intro-title">Fichiers Oracle</h2><p class="intro-sub">Datafiles, redo logs, controlfiles</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Mode log</div><div class="sb-value sm">{{ hasReal ? (db.log_mode || '—') : '—' }}</div></div></div></section>
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données fichiers non collectées</strong><p>{{ snap?.error ? String((snap.error as any).message || snap.error) : 'Lancez une actualisation.' }}</p></div></div>
+    <section class="kpi-cards-wrap"><div class="kpi-cards"><article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Datafiles</div></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? datafiles.length : '—' }}</div></div></article><article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Redo logs</div></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? redo.length : '—' }}</div></div></article><article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Controlfiles</div></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? controlfiles.length : '—' }}</div></div></article></div></section>
+    <section class="perf-tabs panel"><div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'datafiles',l:'Datafiles',i:'pi-database'},{id:'redo',l:'Redo',i:'pi-sync'},{id:'control',l:'Controlfiles',i:'pi-file'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div><div class="tab-content">
+      <div v-if="tab==='overview'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Résumé</h3></div><div v-if="hasReal" class="kv-grid two"><div class="kv"><span>Log mode</span><strong>{{db.log_mode||'—'}}</strong></div><div class="kv"><span>Datafiles</span><strong>{{datafiles.length}}</strong></div><div class="kv"><span>Redo logs</span><strong>{{redo.length}}</strong></div><div class="kv"><span>Controlfiles</span><strong>{{controlfiles.length}}</strong></div></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
+      <div v-else-if="tab==='datafiles'" class="tab-pane"><article class="content-card"><div class="table-wrap" v-if="hasReal"><table class="data-table"><thead><tr><th>Tablespace</th><th>Fichier</th><th>MB</th><th>Autoextend</th><th>Status</th></tr></thead><tbody><tr v-for="f in datafiles" :key="f.file_name"><td>{{f.tablespace_name}}</td><td>{{f.file_name}}</td><td>{{f.size_mb}}</td><td>{{f.autoextensible}}</td><td>{{f.status}}</td></tr></tbody></table></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
+      <div v-else-if="tab==='redo'" class="tab-pane"><article class="content-card"><div class="table-wrap" v-if="hasReal"><table class="data-table"><thead><tr><th>Group</th><th>Seq</th><th>MB</th><th>Status</th><th>Archived</th><th>Member</th></tr></thead><tbody><tr v-for="r in redo" :key="String(r['group#'] ?? r.group)+'-'+String(r.member_path)"><td>{{ r['group#'] ?? r.group }}</td><td>{{ r['sequence#'] ?? r.sequence }}</td><td>{{r.size_mb}}</td><td>{{r.status}}</td><td>{{r.archived}}</td><td>{{r.member_path}}</td></tr></tbody></table></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
+      <div v-else-if="tab==='control'" class="tab-pane"><article class="content-card"><div class="table-wrap" v-if="hasReal"><table class="data-table"><thead><tr><th>Name</th><th>Block size</th><th>Blocks</th></tr></thead><tbody><tr v-for="c in controlfiles" :key="c.name"><td>{{c.name}}</td><td>{{c.block_size}}</td><td>{{c.file_size_blks}}</td></tr></tbody></table></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
+      <div v-else class="tab-pane"><SupervisionHelpGuide domain="files" title="Guide Fichiers Oracle" /></div>
     </div></section>
-    <div class="info-strip panel"><span><strong>Info Data Files</strong> 4 · 1.7 GB</span><span><strong>Robustesse</strong> Moyenne</span></div>
-    <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'analysis',l:'Analyse détaillée',i:'pi-search'},{id:'audit',l:'Audit Configuration',i:'pi-verified'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
-      <div class="tab-content">
-        <div v-if="tab==='overview'" class="tab-pane">
-          <article class="content-card"><div class="card-head"><h3>Distribution des fichiers critiques</h3><p>Données (4) · Journaux (3) · Système (3) · Temporaires (1)</p></div>
-            <div class="dist-grid"><div class="dist-card" v-for="c in categories" :key="c.id"><div class="dist-top"><strong>{{c.label}}</strong><span class="badge good">{{c.state}}</span></div><div class="dist-stats"><div><span>{{c.count}}</span><small>fichiers</small></div><div><span>{{c.size}}</span><small>taille</small></div></div><button class="link-btn" @click="openCat(c)">Analyse détaillée →</button></div></div>
-          </article>
-        </div>
-        <div v-else-if="tab==='analysis'" class="tab-pane">
-          <div class="two-col">
-            <article class="content-card"><div class="card-head"><h3>Catégories</h3></div><div class="list"><button v-for="c in categories" :key="c.id" type="button" class="list-btn" :class="{active:selectedCat.id===c.id}" @click="selectedCat=c"><span><strong>{{c.label}}</strong><small>{{c.count}} fichiers · {{c.size}}</small></span><span class="badge good">{{c.state}}</span></button></div></article>
-            <article class="content-card"><div class="card-head row"><h3>{{selectedCat.label}} — fichiers</h3><span class="muted">{{selectedCat.count}} fichiers</span></div><div class="file-list"><div class="file-row" v-for="f in selectedCat.files" :key="f.p"><i class="pi pi-file"></i><div class="file-meta"><strong>{{f.n}}</strong><small>{{f.p}}</small></div><span class="fsize">{{f.s}}</span><span class="badge good">{{f.st}}</span></div></div></article>
-          </div>
-        </div>
-        <div v-else-if="tab==='audit'" class="tab-pane">
-          <article class="content-card"><div class="card-head"><h3>Audit de Configuration Oracle</h3><p>4 critères scorés + 1 contrôle complémentaire non scoré</p></div>
-            <div class="audit-score"><strong>85%</strong><span>2 critères optimaux, 2 à renforcer</span></div>
-            <div class="audit-grid">
-              <div class="audit-item"><div class="audit-top"><strong>SPFILE</strong><span class="badge good">25/25</span></div><p>Configuration Oracle persistante</p><div class="audit-meta">1 / 1 recommandé</div></div>
-              <div class="audit-item warn"><div class="audit-top"><strong>Control Files</strong><span class="badge warn">15/25</span></div><p>Redondance assurée sur 1 disque(s)</p><div class="audit-meta">2 fichiers / ≥3 recommandé</div></div>
-              <div class="audit-item warn"><div class="audit-top"><strong>Configuration REDO</strong><span class="badge warn">20/25</span></div><p>Risque de contention lors des switches</p><div class="audit-meta">3 × 1 groupes × membres / ≥3 × ≥2 recommandé</div></div>
-              <div class="audit-item"><div class="audit-top"><strong>Autoextend Datafiles</strong><span class="badge good">25/25</span></div><p>Protection ORA-01653 complète</p><div class="audit-meta">100% (4/4) / 100% recommandé</div></div>
-            </div>
-            <div class="audit-item info mt16"><div class="audit-top"><strong>Répartition Disques</strong><span class="badge info">Info</span></div><p>Tous fichiers sur un seul disque</p><div class="audit-meta">opt 1 disques / ≥2 recommandé</div></div>
-            <h4 class="sub-title">Contexte de volumétrie</h4><div class="kv-grid four"><div class="kv"><span>Fichiers Oracle</span><strong>11</strong></div><div class="kv"><span>Espace utilisé</span><strong>1.7 GB</strong></div><div class="kv"><span>Capacité max</span><strong>131072 GB</strong></div><div class="kv"><span>Disques utilisés</span><strong>1</strong></div></div>
-          </article>
-        </div>
-        <div v-else class="tab-pane"><SupervisionHelpGuide domain="files" title="Guide des Fichiers Oracle" /></div>
-      </div>
-    </section>
-
-    <Dialog v-model:visible="spfileOpen" modal header="Paramètres de l'Instance Oracle" :style="{width:'min(1100px,96vw)'}">
-      <div class="spfile-head"><div><strong>Configuration SPFILE - Lecture seule</strong><p class="muted">Le SPFILE (Server Parameter File) est le fichier binaire contenant tous les paramètres de configuration de votre instance Oracle. Contrairement au PFILE (fichier texte), le SPFILE peut être modifié dynamiquement sans redémarrage de la base.</p></div></div>
-      <div class="spfile-stats"><div class="ss"><strong>{{ spfileTotal }}</strong><span>Paramètres totaux</span></div><div class="ss"><strong>{{ spfileModifiedCount }}</strong><span>Paramètres modifiés</span></div><div class="ss"><strong>{{ spfileDefaultCount }}</strong><span>Valeurs par défaut</span></div></div>
-      <div class="tab-bar inner"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble'},{id:'params',l:'Paramètres'},{id:'critical',l:'Paramètres critiques'},{id:'pedagogy',l:'Pédagogie'}]" :key="x.id" type="button" :class="['tab-btn',{active:spfileTab===x.id}]" @click="spfileTab=x.id as any">{{x.l}}</button></div>
-
-      <div v-if="spfileTab==='overview'" class="mt12">
-        <div class="two-col">
-          <article class="content-card mini"><div class="card-head"><h3>Répartition par catégorie</h3></div>
-            <div class="cat-bars"><div v-for="c in paramCats" :key="c.n" class="cat-bar"><span>{{c.n}}</span><div class="bar"><div :style="{width:(c.v/maxCat*100)+'%'}"></div></div><strong>{{c.v}}</strong></div></div>
-          </article>
-          <article class="content-card mini"><div class="card-head"><h3>Points clés</h3></div>
-            <ul class="bullets"><li>Données lues depuis V$PARAMETER à chaque ouverture</li><li>Lecture seule - Aucun impact sur la base</li><li>Paramètres modifiés mis en évidence</li><li>Commandes SQL copiables</li></ul>
-            <div class="mt12 muted">Affichage exhaustif : {{ spfileTotal }} paramètres extraits de la maquette SPFILE.</div>
-          </article>
-        </div>
-      </div>
-
-      <div v-else-if="spfileTab==='params'" class="mt12">
-        <div class="filter-row">
-          <input v-model="paramSearch" class="filter-input" type="text" placeholder="Rechercher un paramètre, valeur, description..." />
-          <select v-model="paramFilter" class="filter-select"><option value="all">Tous</option><option value="modified">Modifiés</option><option value="default">Défaut</option></select>
-          <select v-model="paramCatFilter" class="filter-select"><option value="all">Toutes catégories</option><option v-for="c in paramCats" :key="c.n" :value="c.n">{{c.n}} ({{c.v}})</option></select>
-          <span class="muted">{{ filteredParams.length }} / {{ spfileTotal }}</span>
-        </div>
-        <div class="table-wrap"><table class="data-table"><thead><tr><th>Paramètre</th><th>Valeur</th><th>État</th><th>Catégorie</th><th>Description</th></tr></thead><tbody>
-          <tr v-for="p in pagedParams" :key="p.name">
-            <td><strong class="mono">{{p.name}}</strong></td>
-            <td class="mono">{{p.value || 'NULL'}}</td>
-            <td><span class="badge" :class="p.isdefault?'info':'warn'">{{p.isdefault?'Défaut':'Modifié'}}</span></td>
-            <td>{{p.cat}}</td>
-            <td>{{p.desc}}</td>
-          </tr>
-        </tbody></table></div>
-        <div class="pager">
-          <button class="ghost-btn sm" :disabled="paramPage<=1" @click="paramPage--">Précédent</button>
-          <span class="muted">Page {{paramPage}} / {{paramTotalPages}}</span>
-          <button class="ghost-btn sm" :disabled="paramPage>=paramTotalPages" @click="paramPage++">Suivant</button>
-          <span class="muted">Lecture seule - Données depuis V$PARAMETER</span>
-        </div>
-      </div>
-
-      <div v-else-if="spfileTab==='critical'" class="mt12"><article class="content-card mini"><div class="card-head"><h3>Paramètres Oracle Critiques</h3><p>Ces paramètres ont un impact significatif sur les performances, la stabilité et la sécurité de votre instance Oracle. oradbmon fournit des explications pédagogiques pour vous aider à comprendre leur rôle.</p></div>
-        <div class="crit-list"><div class="crit-item" v-for="p in criticalParams" :key="p.name"><div class="crit-top"><strong>{{p.name}}</strong><span class="badge" :class="p.isdefault?'info':'warn'">{{p.isdefault?'Défaut':'Modifié'}}</span></div><p>{{p.desc}}</p><div class="crit-val">Valeur actuelle: {{p.value}}</div></div></div>
-        <div class="tip-box mt12"><strong>Bonnes pratiques</strong><ul class="bullets"><li>Documentez chaque modification de paramètre</li><li>Utilisez SCOPE=BOTH pour persister les changements</li><li>Testez les changements en environnement de recette</li><li>Créez un PFILE de sauvegarde avant modifications critiques</li></ul></div>
-      </article></div>
-
-      <div v-else class="mt12"><article class="content-card mini"><div class="card-head"><h3>Pédagogie — SPFILE</h3></div><div class="gbody"><p>Le SPFILE permet de modifier les paramètres Oracle de façon persistante. Privilégiez les changements traçables et validez l'impact avant modification en production. Utilisez <code>SHOW PARAMETER</code>, <code>ALTER SYSTEM ... SCOPE=BOTH</code>, et conservez un PFILE de secours.</p></div>
-        <div class="tip-box mt12"><strong>Bonnes pratiques</strong><ul class="bullets"><li>Documentez chaque modification de paramètre</li><li>Utilisez SCOPE=BOTH pour persister les changements</li><li>Testez les changements en environnement de recette</li><li>Créez un PFILE de sauvegarde avant modifications critiques</li></ul></div>
-      </article></div>
-    </Dialog>
   </SupervisionDetailShell>
 </template>
 <style scoped>

@@ -1,64 +1,40 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
-type Tab='overview'|'chains'|'long'|'analysis'|'help'
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, domainSnapshot, dbVersion, uptimeLabel } = d
+type Tab='overview'|'active'|'help'
 const tab = ref<Tab>('overview')
-const lockTypes = [
-  {code:'KT',label:'Verrou interne Oracle (type KT) — non documenté publiquement, transitoire et généralement sans impact',n:3,p:'42.9%'},
-  {code:'RD',label:'Verrou interne Oracle (type RD) — non documenté publiquement, transitoire et généralement sans impact',n:1,p:'14.3%'},
-  {code:'RS',label:'Reclaimable Space — Verrou interne de gestion d\'espace récupérable',n:1,p:'14.3%'},
-  {code:'XR',label:'Quiesce / Force Logging — Verrou d\'administration Oracle (mise en quiescence, force logging)',n:1,p:'14.3%'},
-  {code:'CF',label:'Control File Lock — Verrou sur le fichier de contrôle Oracle (métadonnées de la base)',n:1,p:'14.3%'},
-]
+const snap = computed(() => domainSnapshot('locks'))
+const hasReal = computed(() => snap.value?.status === 'success')
+const payload = computed(() => (snap.value?.payload as any) || {})
+const summary = computed(() => payload.value.summary || {})
+const blocked = computed(() => (payload.value.blocked_sessions as any[] || []))
 </script>
 <template>
-  <SupervisionDetailShell active-id="verrous" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Gestion des Verrous Oracle</h2><p class="intro-sub">Analyse des blocages, sessions longues et contentions</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Score des Verrous</div><div class="sb-value">100%</div></div></div></section>
+  <SupervisionDetailShell active-id="verrous" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','locks'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
+    <section class="page-intro panel"><div><h2 class="intro-title">Verrous Oracle</h2><p class="intro-sub">Verrous et sessions bloquantes depuis V$LOCK/V$SESSION</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Sessions bloquées</div><div class="sb-value" :class="(summary.blocking_locks||0)>0?'bad':'ok'">{{ hasReal ? (summary.blocked_sessions ?? blocked.length) : '—' }}</div></div></div></section>
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données verrous non collectées</strong><p>{{ snap?.error ? String((snap.error as any).message || snap.error) : 'Lancez une actualisation.' }}</p></div></div>
     <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Sessions bloquantes</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box green"><i class="pi pi-lock-open"></i></div></div><div class="kpi-sub">Aucun blocage</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Deadlocks</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box green"><i class="pi pi-ban"></i></div></div><div class="kpi-sub">Aucun deadlock</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Sessions longues</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box green"><i class="pi pi-clock"></i></div></div><div class="kpi-sub">Seuil de surveillance : > 1h</div></article>
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Verrous totaux</div><span class="kpi-tag info">Info</span></div><div class="kpi-main-row"><div class="kpi-value">7</div><div class="kpi-icon-box slate"><i class="pi pi-lock"></i></div></div><div class="kpi-sub">Verrous Oracle actifs observés</div></article>
+      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Total locks</div><span class="kpi-tag info">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? summary.total_locks : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-lock"></i></div></div><div class="kpi-sub">V$LOCK</div></article>
+      <article class="kpi-card" :class="(summary.blocking_locks||0)>0?'tone-red':'tone-green'"><div class="kpi-top"><div class="kpi-label">Blocking locks</div><span class="kpi-tag" :class="(summary.blocking_locks||0)>0?'danger':'good'">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? summary.blocking_locks : '—' }}</div><div class="kpi-icon-box" :class="(summary.blocking_locks||0)>0?'red':'green'"><i class="pi pi-exclamation-triangle"></i></div></div><div class="kpi-sub">block=1</div></article>
+      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Sessions avec locks</div><span class="kpi-tag info">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? summary.sessions_with_locks : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-users"></i></div></div><div class="kpi-sub">sessions distinctes</div></article>
+      <article class="kpi-card" :class="blocked.length>0?'tone-red':'tone-green'"><div class="kpi-top"><div class="kpi-label">Sessions bloquées</div><span class="kpi-tag" :class="blocked.length>0?'danger':'good'">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? blocked.length : '—' }}</div><div class="kpi-icon-box" :class="blocked.length>0?'red':'green'"><i class="pi pi-ban"></i></div></div><div class="kpi-sub">blocking_session</div></article>
     </div></section>
-    <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'chains',l:'Chaînes de blocage',i:'pi-sitemap'},{id:'long',l:'Sessions longues',i:'pi-clock'},{id:'analysis',l:'Analyse & Actions',i:'pi-bolt'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
+    <section class="perf-tabs panel"><div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'active',l:'Sessions bloquées',i:'pi-list'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
       <div class="tab-content">
-        <div v-if="tab==='overview'" class="tab-pane">
-          <div class="alert ok"><i class="pi pi-check-circle"></i><div><strong>Diagnostic des verrous</strong><p>Aucune contention détectée. 7 verrou(x) Oracle actif(s) — activité transactionnelle normale. Aucun blocage actif.</p></div></div>
-          <article class="content-card"><div class="card-head"><h3>Distribution des types de verrous</h3><p>Instantané</p></div>
-            <div class="lock-list">
-              <div class="lock-row" v-for="l in lockTypes" :key="l.code"><div class="lr-left"><strong>{{l.code}}</strong><span>{{l.label}}</span></div><div class="lr-mid"><div class="bar"><div :style="{width:l.p}"></div></div></div><div class="lr-right"><strong>{{l.n}} verrou(x)</strong><span>{{l.p}}</span></div></div>
-            </div>
-            <div class="tip-box mt16"><strong>Astuce :</strong> Les verrous sont normaux en Oracle — ils protègent l'intégrité des données. Seuls les blocages prolongés ou les deadlocks nécessitent une intervention.</div>
-            <div class="muted mt12">Source : V$LOCK + V$SESSION — Tous les types de verrous Oracle actifs</div>
-          </article>
-        </div>
-        <div v-else-if="tab==='chains'" class="tab-pane">
-          <article class="content-card"><div class="card-head"><h3>Chaînes de blocage</h3></div><div class="empty-panel"><i class="pi pi-lock-open"></i><p><strong>Aucune chaîne de blocage</strong><br/>Toutes les transactions s'exécutent sans contention. Source : V$SESSION (blocking_session)</p></div></article>
-        </div>
-        <div v-else-if="tab==='long'" class="tab-pane">
-          <article class="content-card"><div class="card-head"><h3>Sessions longues</h3><p>Seuil de surveillance : > 1h</p></div><div class="empty-panel"><i class="pi pi-clock"></i><p><strong>Aucune session longue détectée</strong><br/>Toutes les sessions ont une durée normale. Source : V$SESSION — Sessions utilisateur > 1 heure</p></div></article>
-        </div>
-        <div v-else-if="tab==='analysis'" class="tab-pane">
-          <article class="content-card"><div class="card-head"><h3>Aucune contention détectée</h3><p>Le système de verrouillage fonctionne normalement. Aucun blocage actif.</p></div>
-            <h4 class="sub-title">Indicateurs</h4>
-            <div class="table-wrap"><table class="data-table"><thead><tr><th>Indicateur</th><th>Valeur</th><th>Niveau</th></tr></thead><tbody>
-<tr><td>Chaînes de blocage</td><td><strong>Aucune</strong></td><td><span class='badge good'>Normal</span></td></tr>
-<tr><td>Deadlocks</td><td><strong>Aucun</strong></td><td><span class='badge good'>Normal</span></td></tr>
-<tr><td>Sessions bloquantes</td><td><strong>Aucune</strong></td><td><span class='badge good'>Normal</span></td></tr>
-<tr><td>Sessions longues (> 1h)</td><td><strong>Aucune</strong></td><td><span class='badge good'>Normal</span></td></tr>
-<tr><td>Verrous actifs</td><td><strong>7 verrou(x)</strong></td><td><span class='badge good'>Normal</span></td></tr>
-              </tbody></table></div>
-          </article>
-        </div>
+        <div v-if="tab==='overview'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Résumé verrous</h3></div><div v-if="hasReal" class="kv-grid two"><div class="kv"><span>Total locks</span><strong>{{summary.total_locks}}</strong></div><div class="kv"><span>Blocking locks</span><strong>{{summary.blocking_locks}}</strong></div><div class="kv"><span>Sessions avec locks</span><strong>{{summary.sessions_with_locks}}</strong></div><div class="kv"><span>Sessions bloquées</span><strong>{{blocked.length}}</strong></div></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
+        <div v-else-if="tab==='active'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Sessions bloquées</h3><p>{{ blocked.length }} ligne(s)</p></div></div>
+          <div v-if="!hasReal" class="muted">Aucune donnée collectée.</div>
+          <div v-else-if="blocked.length===0" class="empty-panel"><i class="pi pi-check-circle"></i><p>Aucune session bloquée détectée.</p></div>
+          <div v-else class="table-wrap"><table class="data-table"><thead><tr><th>SID</th><th>User</th><th>Blocking SID</th><th>Status</th><th>Event</th><th>Wait(s)</th><th>SQL ID</th></tr></thead><tbody>
+            <tr v-for="r in blocked" :key="String(r.sid)+'-'+String(r['serial#'] ?? r.serial)"><td>{{r.sid}}</td><td>{{r.username||'—'}}</td><td>{{r.blocking_session}}</td><td>{{r.blocking_session_status}}</td><td>{{r.event}}</td><td>{{r.seconds_in_wait}}</td><td>{{r.sql_id||'—'}}</td></tr>
+          </tbody></table></div></article></div>
         <div v-else class="tab-pane"><SupervisionHelpGuide domain="locks" title="Guide des Verrous Oracle" /></div>
-      </div>
-    </section>
+      </div></section>
   </SupervisionDetailShell>
 </template>
 <style scoped>

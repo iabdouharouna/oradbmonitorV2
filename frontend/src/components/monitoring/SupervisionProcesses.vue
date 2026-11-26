@@ -4,67 +4,69 @@ import Dialog from 'primevue/dialog'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
-import processesData from '@/data/processesList.json'
 
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, sessionsData, domainSnapshot, dbVersion, uptimeLabel } = d
 type Tab = 'overview'|'system'|'user'|'help'
 const tab = ref<Tab>('overview')
-const essentialOnly = ref(false)
 const detail = ref<any|null>(null)
-const processRows = (processesData as string[][]).slice(1)
-const processes = processRows.map(r=>({name:r[0],state:r[1],mem:r[2],dur:r[3],desc:r[4],tag: /PMON|SMON|LGWR|DBW0|CKPT/.test(r[0])?'Essentiel': /MMON|MMNL/.test(r[0])?'Monitoring': /ARC/.test(r[0])?'Archivage': /RECO/.test(r[0])?'Récupération':'Système', pct:''}))
-const filtered = computed(() => essentialOnly.value ? processes.filter(p=>p.tag==='Essentiel') : processes)
+
+const snap = computed(() => domainSnapshot('sessions'))
+const hasReal = computed(() => snap.value?.status === 'success' && !!sessionsData.value)
+const summary = computed(() => (sessionsData.value?.summary as any) || {})
+const activeSessions = computed(() => ((sessionsData.value?.active_sessions as any[]) || []).map(r => ({
+  sid: r.sid, serial: r.serial ?? r['serial#'], username: r.username || '—', status: r.status || '—',
+  osuser: r.osuser || '—', machine: r.machine || '—', program: r.program || '—', module: r.module || '—',
+  sql_id: r.sql_id || '—', event: r.event || '—', wait_class: r.wait_class || '—', seconds_in_wait: r.seconds_in_wait ?? '—', logon_time: r.logon_time || '—'
+})))
+const total = computed(() => Number(summary.value.total_sessions ?? 0))
+const active = computed(() => Number(summary.value.active_sessions ?? 0))
+const inactive = computed(() => Number(summary.value.inactive_sessions ?? 0))
+const blocked = computed(() => Number(summary.value.blocked_sessions ?? 0))
 </script>
 <template>
-  <SupervisionDetailShell active-id="processus" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Processus Oracle</h2><p class="intro-sub">Monitoring et analyse des processus Oracle</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Score des Processus</div><div class="sb-value">100%</div></div></div></section>
+  <SupervisionDetailShell active-id="processus" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','sessions'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
+    <section class="page-intro panel"><div><h2 class="intro-title">Processus / Sessions Oracle</h2><p class="intro-sub">Monitoring des sessions actives depuis V$SESSION</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Sessions actives</div><div class="sb-value">{{ hasReal ? active : '—' }}</div></div></div></section>
+
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données sessions non collectées</strong><p>Lancez une actualisation pour collecter les sessions réelles. {{ snap?.error ? `Dernière erreur: ${String((snap.error as any).message || snap.error)}` : '' }}</p></div></div>
+
     <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Slots processus</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value">93/200</div><div class="kpi-icon-box green"><i class="pi pi-server"></i></div></div><div class="kpi-sub">46.5% utilisé</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Processus essentiels</div><span class="kpi-tag good">Opérationnel</span></div><div class="kpi-main-row"><div class="kpi-value">5/5</div><div class="kpi-icon-box green"><i class="pi pi-check-circle"></i></div></div><div class="kpi-sub">PMON, SMON, LGWR, DBW0, CKPT</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Empreinte mémoire</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value sm">428 MB</div><div class="kpi-icon-box green"><i class="pi pi-chart-bar"></i></div></div><div class="kpi-sub">83.7% de PGA_AGGREGATE_TARGET (512 MB)</div></article>
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Processus utilisateur</div><span class="kpi-tag info">Aucun</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box slate"><i class="pi pi-users"></i></div></div><div class="kpi-sub">Aucun processus utilisateur connecté</div></article>
+      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Total sessions</div><span class="kpi-tag good">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? total : '—' }}</div><div class="kpi-icon-box green"><i class="pi pi-server"></i></div></div><div class="kpi-sub">V$SESSION</div></article>
+      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Sessions actives</div><span class="kpi-tag good">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? active : '—' }}</div><div class="kpi-icon-box green"><i class="pi pi-bolt"></i></div></div><div class="kpi-sub">status=ACTIVE</div></article>
+      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Sessions inactives</div><span class="kpi-tag info">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? inactive : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-moon"></i></div></div><div class="kpi-sub">status=INACTIVE</div></article>
+      <article class="kpi-card" :class="blocked>0?'tone-amber':'tone-green'"><div class="kpi-top"><div class="kpi-label">Sessions bloquées</div><span class="kpi-tag" :class="blocked>0?'warn':'good'">{{ blocked>0?'Attention':'OK' }}</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? blocked : '—' }}</div><div class="kpi-icon-box" :class="blocked>0?'amber':'green'"><i class="pi pi-lock"></i></div></div><div class="kpi-sub">blocking_session IS NOT NULL</div></article>
     </div></section>
+
     <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'system',l:'Processus système',i:'pi-server'},{id:'user',l:'Processus utilisateur',i:'pi-users'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
+      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'user',l:'Sessions actives',i:'pi-users'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
       <div class="tab-content">
         <div v-if="tab==='overview'" class="tab-pane">
-          <div class="alert ok"><i class="pi pi-check-circle"></i><div><strong>Tous les processus sont opérationnels — Aucune action requise</strong><p>100% — Excellent</p></div></div>
-          <p class="muted mb16">12 processus détectés dont 5/5 essentiels — supervision à distance</p>
-          <div class="two-col">
-            <article class="content-card"><div class="card-head"><h3>Contexte technique</h3></div>
-              <div class="list"><div class="list-item"><div><strong>Mode de connexion</strong><p>Supervision à distance</p></div><span class="muted">oradbmon interroge la base en lecture seule via le protocole Oracle Net, sans agent sur le serveur.</span></div>
-              <div class="list-item"><div><strong>Source des données</strong><p>Vues Oracle standard</p></div><span class="muted">V$SESSION, V$PROCESS · 49ms</span></div>
-              <div class="list-item"><div><strong>Accès aux données</strong></div><span class="muted">✓ Métriques système Oracle ✓ Sans agent sur le serveur</span></div></div>
-            </article>
-            <article class="content-card"><div class="card-head"><h3>Processus système</h3></div>
-              <div class="big-stat"><strong>12</strong><span>Mém. 134 MB</span></div><p class="muted">12 en service</p><p class="muted">Moteurs internes de la base (écriture, maintenance, journalisation...)</p>
-              <div class="divider"></div><h4 class="sub-title">Processus utilisateur</h4><div class="big-stat"><strong>0</strong><span>aucune</span></div><p class="muted">Normal en supervision à distance — seul oradbmon est connecté</p>
-            </article>
-          </div>
-          <article class="content-card mt16"><div class="card-head"><h3>Processus essentiels</h3><p>5/5 opérationnels</p></div><div class="essential-grid"><div class="essential" v-for="p in processes.filter(x=>x.tag==='Essentiel')" :key="p.name"><div class="e-ico"><i class="pi pi-check"></i></div><div><strong>{{p.name}}</strong><span>{{ {PMON:'Nettoyage processus',SMON:'Maintenance système',LGWR:'Écriture des journaux',DBW0:'Écriture des données',CKPT:'Points de contrôle'}[p.name] }}</span></div></div></div></article>
-        </div>
-        <div v-else-if="tab==='system'" class="tab-pane">
-          <article class="content-card"><div class="card-head row"><div><h3>Processus système</h3><p>12 processus</p></div><div class="head-controls"><span class="muted">Mém. 134 MB (Moy. 11 MB/proc.) · Mode supervision à distance · 49ms</span><label class="toggle"><input type="checkbox" v-model="essentialOnly"><span>Essentiels uniquement</span></label></div></div>
-            <div class="alert info"><i class="pi pi-info-circle"></i><div><strong>Processus ARC multiples</strong><p>Chaque processus ARC visible correspond à une session d'archivage active. Plusieurs processus ARC peuvent coexister pour améliorer les performances d'archivage.</p></div></div>
-            <div class="table-wrap"><table class="data-table"><thead><tr><th>Nom</th><th>Statut</th><th>Mémoire (MB)</th><th>Durée</th><th>Détails</th></tr></thead><tbody>
-              <tr v-for="(p,i) in filtered" :key="p.name+i"><td><div class="proc-name"><strong>{{p.name}}</strong><span class="badge" :class="p.tag==='Essentiel'?'good':'info'">{{p.tag}}</span></div><p class="proc-desc">{{p.desc}}</p></td><td><span class="badge good">{{p.state}}</span></td><td><strong>{{p.mem}}</strong><div class="muted">{{p.pct}}</div></td><td>{{p.dur}}</td><td><button class="ghost-btn sm" @click="detail=p">Voir</button></td></tr>
-            </tbody></table></div>
-            <div class="table-foot">Source: V$PROCESS / V$SESSION (lecture seule) · Temps de collecte: 49ms</div>
+          <article class="content-card"><div class="card-head"><h3>Résumé sessions</h3><p>Source: V$SESSION (dernière collecte)</p></div>
+            <div v-if="hasReal" class="kv-grid two">
+              <div class="kv"><span>Total sessions</span><strong>{{ total }}</strong></div>
+              <div class="kv"><span>Sessions actives</span><strong>{{ active }}</strong></div>
+              <div class="kv"><span>Sessions inactives</span><strong>{{ inactive }}</strong></div>
+              <div class="kv"><span>Background sessions</span><strong>{{ summary.background_sessions ?? '—' }}</strong></div>
+              <div class="kv"><span>Sessions bloquées</span><strong>{{ blocked }}</strong></div>
+              <div class="kv"><span>Collecté le</span><strong>{{ fmtRelative(snap?.collected_at as string) }}</strong></div>
+            </div>
+            <div v-else class="muted">Aucune donnée collectée.</div>
           </article>
         </div>
         <div v-else-if="tab==='user'" class="tab-pane">
-          <article class="content-card"><div class="empty-big"><i class="pi pi-users"></i><h3>Aucune session utilisateur détectée</h3><p>Aucune session applicative n'est active sur cette base pour le moment. Le nombre de sessions visibles dépend de l'activité de la base et de vos privilèges de lecture, pas du poste depuis lequel oradbmon se connecte.</p></div>
-            <h4 class="sub-title">Pourquoi 0 session ?</h4>
-            <ul class="bullets"><li>Aucune application n'est connectée à la base en ce moment</li><li>Les connexions de supervision oradbmon sont automatiquement exclues du tableau pour ne pas fausser le diagnostic métier</li><li>Selon vos privilèges, certaines sessions applicatives peuvent ne pas être visibles</li></ul>
-            <div class="info-strip"><span>12 sessions détectées → 12 système, 0 applicative(s)</span><span>Mode : supervision à distance · 12 processus système actifs</span><button class="ghost-btn sm" @click="tab='system'">Voir les processus système</button></div>
+          <article class="content-card"><div class="card-head row"><div><h3>Sessions actives</h3><p>{{ activeSessions.length }} ligne(s) retournée(s)</p></div></div>
+            <div v-if="!hasReal" class="muted">Aucune donnée collectée.</div>
+            <div v-else-if="activeSessions.length===0" class="empty-panel"><i class="pi pi-check-circle"></i><p>Aucune session utilisateur active détectée.</p></div>
+            <div v-else class="table-wrap"><table class="data-table"><thead><tr><th>SID</th><th>User</th><th>Status</th><th>Program</th><th>Machine</th><th>SQL ID</th><th>Event</th><th>Wait</th><th></th></tr></thead><tbody>
+              <tr v-for="s in activeSessions" :key="String(s.sid)+'-'+String(s.serial)"><td>{{ s.sid }}</td><td>{{ s.username }}</td><td><span class="badge good">{{ s.status }}</span></td><td>{{ s.program }}</td><td>{{ s.machine }}</td><td>{{ s.sql_id }}</td><td>{{ s.event }}</td><td>{{ s.wait_class }}</td><td><button class="ghost-btn sm" @click="detail=s">Voir</button></td></tr>
+            </tbody></table></div>
           </article>
         </div>
         <div v-else class="tab-pane"><SupervisionHelpGuide domain="processes" title="Guide des Processus Oracle" /></div>
       </div>
     </section>
-    <Dialog v-model:visible="detail" modal header="Détail processus" :style="{width:'min(640px,94vw)'}"><div v-if="detail" class="detail-dialog"><div class="kv-grid two"><div class="kv"><span>Nom</span><strong>{{detail.name}}</strong></div><div class="kv"><span>Type</span><strong>{{detail.tag}}</strong></div><div class="kv"><span>Statut</span><strong>{{detail.state}}</strong></div><div class="kv"><span>Mémoire</span><strong>{{detail.mem}}</strong></div></div><p class="muted mt12">{{detail.desc}}</p></div></Dialog>
+    <Dialog v-model:visible="detail" modal header="Détail session" :style="{width:'min(720px,94vw)'}"><div v-if="detail" class="detail-dialog"><div class="kv-grid two"><div class="kv" v-for="k in ['sid','serial','username','status','osuser','machine','program','module','sql_id','event','wait_class','seconds_in_wait','logon_time']" :key="k"><span>{{k}}</span><strong>{{ detail[k] ?? '—' }}</strong></div></div></div></Dialog>
   </SupervisionDetailShell>
 </template>
 <style scoped>

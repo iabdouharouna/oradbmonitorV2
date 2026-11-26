@@ -1,9 +1,24 @@
-"""Collector registry for on-demand MVP collection domains."""
+"""Collector registry for on-demand collection domains."""
 
 from __future__ import annotations
 
+from app.services.oracle.collectors.alerts import AlertsCollector
+from app.services.oracle.collectors.backup import BackupCollector
 from app.services.oracle.collectors.base import CollectorDomain, OracleCollector
+from app.services.oracle.collectors.capacity import CapacityCollector
 from app.services.oracle.collectors.connectivity import ConnectivityCollector
+from app.services.oracle.collectors.instance import InstanceCollector
+from app.services.oracle.collectors.jobs import JobsCollector
+from app.services.oracle.collectors.licenses import LicensesCollector
+from app.services.oracle.collectors.locks import LocksCollector
+from app.services.oracle.collectors.logging import LoggingCollector
+from app.services.oracle.collectors.objects import ObjectsCollector
+from app.services.oracle.collectors.performance import PerformanceCollector
+from app.services.oracle.collectors.recommendations import RecommendationsCollector
+from app.services.oracle.collectors.security import SecurityCollector
+from app.services.oracle.collectors.sessions import SessionsCollector
+from app.services.oracle.collectors.storage import StorageCollector
+from app.services.oracle.collectors.waits import WaitsCollector
 
 
 class CollectorRegistry:
@@ -13,7 +28,8 @@ class CollectorRegistry:
         self._collectors: dict[str, OracleCollector] = {}
 
     def register(self, collector: OracleCollector) -> None:
-        self._collectors[collector.domain.value] = collector
+        name = collector.domain.value if hasattr(collector.domain, "value") else str(collector.domain)
+        self._collectors[name] = collector
 
     def get(self, domain: str) -> OracleCollector | None:
         return self._collectors.get(domain)
@@ -34,7 +50,25 @@ class CollectorRegistry:
 
 def default_collector_registry() -> CollectorRegistry:
     registry = CollectorRegistry()
-    registry.register(ConnectivityCollector())
+    for collector in (
+        ConnectivityCollector(),
+        InstanceCollector(),
+        CapacityCollector(),
+        SessionsCollector(),
+        WaitsCollector(),
+        JobsCollector(),
+        LocksCollector(),
+        StorageCollector(),
+        BackupCollector(),
+        AlertsCollector(),
+        ObjectsCollector(),
+        SecurityCollector(),
+        LicensesCollector(),
+        PerformanceCollector(),
+        LoggingCollector(),
+        RecommendationsCollector(),
+    ):
+        registry.register(collector)
     return registry
 
 

@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
+import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
-import tablesData from '@/data/objectsTables.json'
-import indexesData from '@/data/objectsIndexes.json'
-import viewsData from '@/data/objectsViews.json'
-import procsData from '@/data/objectsProcedures.json'
-import synsData from '@/data/objectsSynonyms.json'
 
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
-type Tab='overview'|'schemas'|'tables'|'indexes'|'views'|'procedures'|'synonyms'|'others'|'help'
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, domainSnapshot, dbVersion, uptimeLabel } = d
+type Tab='overview'|'invalid'|'help'
 const tab = ref<Tab>('overview')
+const snap = computed(() => domainSnapshot('objects'))
+const hasReal = computed(() => snap.value?.status === 'success')
+const payload = computed(() => (snap.value?.payload as any) || {})
+const summaryRows = computed(() => (payload.value.summary as any[] || []))
+const invalid = computed(() => (payload.value.invalid_objects as any[] || []))
 
 type Obj = { name:string; owner:string; type:string; status:string }
 const schemas = [
@@ -28,63 +29,18 @@ const schemas = [
   {name:'SCHEMA_A',type:'Utilisateur',tables:0,indexes:0,views:0,procs:0,syns:0,size:'-',rows:'-',invalid:0,mod7d:'0'},
 ]
 
-const schemaFilter = ref('')
-const filteredSchemas = computed(()=> schemas.filter(s=>!schemaFilter.value || s.name.toLowerCase().includes(schemaFilter.value.toLowerCase()) || s.type.toLowerCase().includes(schemaFilter.value.toLowerCase())))
-
-const ds: Record<string, Obj[]> = {
-  tables: tablesData as Obj[], indexes: indexesData as Obj[], views: viewsData as Obj[], procedures: procsData as Obj[], synonyms: synsData as Obj[],
-  others: [{name:'DBMS_SCHEDULER',owner:'SYS',type:'PACKAGE',status:'VALID'},{name:'ALERT_QT',owner:'SYS',type:'QUEUE',status:'VALID'},{name:'SCHEDULER$_JOB',owner:'SYS',type:'SEQUENCE',status:'VALID'}]
-}
-const q = ref(''); const page = ref(1); const pageSize = 25
-const cur = computed(() => (ds[tab.value] || []) as Obj[])
-const filtered = computed(() => cur.value.filter(o => { const s=q.value.trim().toLowerCase(); return !s || o.name.toLowerCase().includes(s) || o.owner.toLowerCase().includes(s) || o.status.toLowerCase().includes(s) }))
-const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)))
-const paged = computed(() => filtered.value.slice((page.value-1)*pageSize, page.value*pageSize))
-watch([tab,q], () => { page.value = 1 })
 </script>
 <template>
-  <SupervisionDetailShell active-id="objets" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Objets de Base Oracle</h2><p class="intro-sub">Inventaire complet des objets Oracle</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Score des Objets</div><div class="sb-value warn">85%</div></div><button class="ghost-btn" disabled><i class="pi pi-file-excel"></i><span>CSV</span></button><button class="ghost-btn" disabled><i class="pi pi-file-pdf"></i><span>PDF</span></button></div></section>
-    <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Schémas totaux</div><span class="kpi-tag info">Info</span></div><div class="kpi-main-row"><div class="kpi-value">41</div><div class="kpi-icon-box slate"><i class="pi pi-sitemap"></i></div></div><div class="kpi-sub">11 utilisateur / 30 système</div></article>
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Tables totales</div><span class="kpi-tag info">Info</span></div><div class="kpi-main-row"><div class="kpi-value sm">2611</div><div class="kpi-icon-box slate"><i class="pi pi-table"></i></div></div><div class="kpi-sub">dont 88 applicatives</div></article>
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Index totaux</div><span class="kpi-tag info">Info</span></div><div class="kpi-main-row"><div class="kpi-value sm">3410</div><div class="kpi-icon-box slate"><i class="pi pi-list"></i></div></div><div class="kpi-sub">dont 68 applicatifs</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Objets invalides</div><span class="kpi-tag warn">Attention</span></div><div class="kpi-main-row"><div class="kpi-value">1</div><div class="kpi-icon-box amber"><i class="pi pi-exclamation-triangle"></i></div></div><div class="kpi-sub">1 applicatifs, 0 système</div></article>
-    </div></section>
-    <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble'},{id:'schemas',l:'Schémas 41'},{id:'tables',l:'Tables 2611'},{id:'indexes',l:'Index 3410'},{id:'views',l:'Vues 8790'},{id:'procedures',l:'Procédures 2955'},{id:'synonyms',l:'Synonymes 13464'},{id:'others',l:'Autres 38343'},{id:'help',l:'Aide'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab">{{x.l}}</button></div>
+  <SupervisionDetailShell active-id="objets" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','objects'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
+    <section class="page-intro panel"><div><h2 class="intro-title">Objets Oracle</h2><p class="intro-sub">Résumé objets et invalides depuis DBA_OBJECTS</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Invalides</div><div class="sb-value" :class="invalid.length>0?'warn':'ok'">{{ hasReal ? invalid.length : '—' }}</div></div></div></section>
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données objets non collectées</strong><p>{{ snap?.error ? String((snap.error as any).message || snap.error) : 'Lancez une actualisation.' }}</p></div></div>
+    <section class="perf-tabs panel"><div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Résumé',i:'pi-chart-pie'},{id:'invalid',l:'Invalides',i:'pi-exclamation-triangle'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
       <div class="tab-content">
-        <div v-if="tab==='overview'" class="tab-pane">
-          <div class="alert warn"><i class="pi pi-exclamation-triangle"></i><div><strong>Diagnostic objets</strong><p>Maintenance globalement maîtrisée, avec un point d'attention : objets applicatifs invalides à vérifier.</p></div></div>
-          <article class="content-card"><div class="card-head row"><h3>Synthèse opérationnelle</h3><span class="muted">69 573 objets</span></div>
-            <div class="sum-grid"><div class="sum-box"><span>Objets invalides applicatifs</span><strong class="warn-t">1</strong></div><div class="sum-box"><span>Objets invalides système (hors score)</span><strong>0</strong></div><div class="sum-box"><span>Index UNUSABLE</span><strong>0</strong></div><div class="sum-box"><span>Tables sans statistiques</span><strong class="warn-t">11</strong></div><div class="sum-box"><span>Statistiques obsolètes (&gt;90j)</span><strong>0</strong></div><div class="sum-box"><span>Taille des objets (segments)</span><strong>1.3 GB</strong></div></div>
-            <div class="muted mt12">Source : DBA_OBJECTS, DBA_INDEXES, DBA_TABLES, DBA_SEGMENTS</div>
-          </article>
-          <div class="two-col mt16">
-            <article class="content-card"><div class="card-head"><h3>Synthèse par schéma</h3><p>Top 5</p></div><div class="schema-list">
-              <div class="schema-row" v-for="r in [{n:'SYS',t:'Système',d:'2041 tables · 2383 index · 8145 vues · 1953 proc. · 51 syn.',m:'Taille disque: 875.4 MB • Total lignes: 1 918 062 • Objets invalides: 0 • Modifiés récemment (7j): 1 333'},{n:'AUDSYS',t:'Système',d:'1 tables · 4 index · 6 vues · 6 proc. · 0 syn.',m:'Taille disque: 141.4 MB • Total lignes: 8 925 • Objets invalides: 0 • Modifiés récemment (7j): 37'},{n:'XDB',t:'Système',d:'35 tables · 363 index · 8 vues · 112 proc. · 0 syn.',m:'Taille disque: 86.6 MB • Total lignes: 766 • Objets invalides: 0 • Modifiés récemment (7j): 0'},{n:'MDSYS',t:'Système',d:'148 tables · 215 index · 101 vues · 439 proc. · 0 syn.',m:'Taille disque: 74.7 MB • Total lignes: 56 316 • Objets invalides: 0 • Modifiés récemment (7j): 0'},{n:'RCD',t:'Utilisateur',d:'52 tables · 0 index · 0 vues · 0 proc. · 0 syn.',m:'Taille disque: 38.1 MB • Total lignes: 230 871 • Objets invalides: 0 • Modifiés récemment (7j): 0'}]" :key="r.n">
-                <div class="sr-top"><strong>{{r.n}}</strong><span class="badge info">{{r.t}}</span></div><div class="sr-d">{{r.d}}</div><div class="sr-m">{{r.m}}</div>
-              </div>
-            </div><div class="muted mt12">Comptage par schéma : tables, index, vues, procédures, synonymes. Les objets "Autres" (triggers, types, séquences...) sont disponibles dans l'onglet dédié.</div><div class="tip-box mt12"><strong>Conseil :</strong> Commencez par l'onglet Procédures pour localiser les objets invalides et planifier une recompilation.</div></article>
-            <article class="content-card"><div class="card-head"><h3>Recommandations prioritaires <span class="count-pill">2</span></h3></div>
-              <div class="reco"><div><strong>Collecter les statistiques Oracle manquantes</strong><span class="badge warn">Surveillance</span><p class="muted">11 tables (12.5%) n'ont pas de statistiques. L'optimiseur Oracle ne peut pas créer de plans d'exécution efficaces. Programmer la collecte des statistiques (DBMS_STATS.GATHER_SCHEMA_STATS) en heures de faible charge — la collecte peut consommer significativement les ressources I/O et CPU.</p><div class="reco-foot">Gain potentiel sur le score objets : +3% <button class="link-btn">Voir le script SQL</button></div></div></div>
-              <div class="reco"><div><strong>Recompiler les objets applicatifs invalides</strong><span class="badge warn">Surveillance</span><p class="muted">1 objets APPLICATIFS sont INVALID (1 vues). Ils ne fonctionneront pas correctement. Programmer la recompilation des objets invalides via UTL_RECOMP en heures de faible charge (la recompilation peut bloquer brièvement les sessions utilisant les objets).</p><div class="reco-foot">Gain potentiel sur le score objets : +5% <button class="link-btn">Voir le script SQL</button></div></div></div>
-              <div class="muted mt12">Sources : DBA_TABLES, DBA_INDEXES, DBA_OBJECTS, DBA_SEGMENTS — Aucune licence Diagnostics/Tuning requise</div>
-            </article>
-          </div>
-        </div>
-        <div v-else-if="tab==='schemas'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Schémas</h3><p>{{ filteredSchemas.length }} schémas</p></div><input class="search" v-model="schemaFilter" placeholder="Filtrer un schéma..." /></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Schéma</th><th>Type</th><th>Tables</th><th>Index</th><th>Vues</th><th>Proc.</th><th>Syn.</th><th>Taille</th><th>Invalides</th></tr></thead><tbody><tr v-for="s in filteredSchemas" :key="s.name"><td><strong>{{s.name}}</strong></td><td><span class="badge" :class="s.type==='Système'?'info':'good'">{{s.type}}</span></td><td>{{s.tables}}</td><td>{{s.indexes}}</td><td>{{s.views}}</td><td>{{s.procs}}</td><td>{{s.syns}}</td><td>{{s.size}}</td><td><span class="badge" :class="s.invalid?'warn':'good'">{{s.invalid? s.invalid+' invalide':'✓ 0'}}</span></td></tr></tbody></table></div></article></div>
-        <div v-else-if="['tables','indexes','views','procedures','synonyms','others'].includes(tab)" class="tab-pane">
-          <article class="content-card"><div class="card-head row"><div><h3>{{ ({tables:'Tables',indexes:'Index',views:'Vues',procedures:'Procédures',synonyms:'Synonymes',others:'Autres objets'} as any)[tab] }}</h3><p>{{ filtered.length }} / {{ cur.length }} objets (extrait maquette, filtrable)</p></div><input class="search" v-model="q" placeholder="Filtrer par nom, owner, statut..." /></div>
-            <div class="table-wrap"><table class="data-table"><thead><tr><th>Objet</th><th>Schéma</th><th>Type</th><th>Statut</th></tr></thead><tbody><tr v-for="o in paged" :key="o.owner+'.'+o.name"><td><strong>{{o.name}}</strong></td><td>{{o.owner}}</td><td>{{o.type}}</td><td><span class="badge" :class="o.status==='VALID'?'good':'warn'">{{o.status}}</span></td></tr></tbody></table></div>
-            <div class="pager"><button class="ghost-btn sm" :disabled="page<=1" @click="page--">Précédent</button><span class="muted">Page {{page}} / {{pages}}</span><button class="ghost-btn sm" :disabled="page>=pages" @click="page++">Suivant</button></div>
-            <div class="muted mt12">Extrait depuis les maquettes UI 10 ({{ ({tables:'view3',indexes:'view4',views:'view5',procedures:'view6',synonyms:'view7',others:'synthèse'} as any)[tab] }}). Listes complètes Oracle peuvent dépasser l'échantillon maquette statique.</div>
-          </article>
-        </div>
-        <div v-else class="tab-pane"><article class="content-card"><div class="card-head"><h3>Aide — Objets Oracle</h3></div><div class="gbody"><p>Surveillez les objets invalides, statistiques obsolètes, index inutilisables et volumétrie par schéma. Recompilez les objets invalides applicatifs après changements de dépendances.</p></div></article></div>
-      </div>
-    </section>
+        <div v-if="tab==='overview'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Résumé par owner/type/statut</h3><p>{{ summaryRows.length }} lignes</p></div></div><div v-if="!hasReal" class="muted">Aucune donnée collectée.</div><div v-else class="table-wrap"><table class="data-table"><thead><tr><th>Owner</th><th>Type</th><th>Status</th><th>Count</th></tr></thead><tbody><tr v-for="(r,i) in summaryRows" :key="i"><td>{{r.owner}}</td><td>{{r.object_type}}</td><td>{{r.status}}</td><td>{{r.object_count}}</td></tr></tbody></table></div></article></div>
+        <div v-else-if="tab==='invalid'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Objets invalides</h3><p>{{ invalid.length }} objet(s)</p></div></div><div v-if="!hasReal" class="muted">Aucune donnée collectée.</div><div v-else-if="invalid.length===0" class="empty-panel"><i class="pi pi-check-circle"></i><p>Aucun objet invalide détecté.</p></div><div v-else class="table-wrap"><table class="data-table"><thead><tr><th>Owner</th><th>Nom</th><th>Type</th><th>Status</th><th>Dernier DDL</th></tr></thead><tbody><tr v-for="(r,i) in invalid" :key="i"><td>{{r.owner}}</td><td>{{r.object_name}}</td><td>{{r.object_type}}</td><td><span class="badge danger">{{r.status}}</span></td><td>{{r.last_ddl_time||'—'}}</td></tr></tbody></table></div></article></div>
+        <div v-else class="tab-pane"><SupervisionHelpGuide domain="objects" title="Guide des Objets Oracle" /></div>
+      </div></section>
   </SupervisionDetailShell>
 </template>
 <style scoped>

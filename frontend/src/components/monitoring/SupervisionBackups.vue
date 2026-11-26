@@ -1,61 +1,33 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
-type Tab='overview'|'history'|'space'|'datapump'|'protection'|'help'
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, domainSnapshot, dbVersion, uptimeLabel } = d
+type Tab = 'overview'|'catalog'|'help'
 const tab = ref<Tab>('overview')
+const snap = computed(() => domainSnapshot('backup'))
+const hasReal = computed(() => snap.value?.status === 'success')
+const payload = computed(() => (snap.value?.payload as any) || {})
+const jobs = computed(() => (payload.value.jobs as any[] || []))
+const lastSuccess = computed(() => payload.value.last_success || null)
 </script>
 <template>
-  <SupervisionDetailShell active-id="sauvegardes" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Gestion des Sauvegardes</h2><p class="intro-sub">Supervision des sauvegardes Oracle RMAN et de l'espace de récupération (FRA)</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Score de Sauvegarde</div><div class="sb-value bad">36%</div></div></div></section>
+  <SupervisionDetailShell active-id="sauvegardes" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','backup'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
+    <section class="page-intro panel"><div><h2 class="intro-title">Sauvegardes RMAN</h2><p class="intro-sub">Historique RMAN depuis V$RMAN_BACKUP_JOB_DETAILS</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Dernier succès</div><div class="sb-value sm">{{ hasReal ? (lastSuccess ? String(lastSuccess).slice(0,16) : 'Aucun') : '—' }}</div></div></div></section>
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données sauvegarde non collectées</strong><p>{{ snap?.error ? String((snap.error as any).message || snap.error) : 'Lancez une actualisation.' }}</p></div></div>
     <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-red"><div class="kpi-top"><div class="kpi-label">Total Sauvegardes</div><span class="kpi-tag bad">Critique</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box red"><i class="pi pi-save"></i></div></div><div class="kpi-sub">Aucune sauvegarde à évaluer</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Mode Archive Log</div><span class="kpi-tag good">OK</span></div><div class="kpi-main-row"><div class="kpi-value sm">ARCHIVELOG</div><div class="kpi-icon-box green"><i class="pi pi-history"></i></div></div><div class="kpi-sub">ARCHIVELOG ✓</div></article>
-      <article class="kpi-card tone-red"><div class="kpi-top"><div class="kpi-label">RPO Actuel</div><span class="kpi-tag bad">Compromis</span></div><div class="kpi-main-row"><div class="kpi-value sm">—</div><div class="kpi-icon-box red"><i class="pi pi-clock"></i></div></div><div class="kpi-sub">Aucune sauvegarde archive logs</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">FRA</div><span class="kpi-tag warn">Info</span></div><div class="kpi-main-row"><div class="kpi-value sm">Sans FRA</div><div class="kpi-icon-box amber"><i class="pi pi-database"></i></div></div><div class="kpi-sub">LOG_ARCHIVE_DEST actif</div></article>
+      <article class="kpi-card" :class="lastSuccess?'tone-green':'tone-red'"><div class="kpi-top"><div class="kpi-label">Dernier backup réussi</div><span class="kpi-tag" :class="lastSuccess?'good':'danger'">Réel</span></div><div class="kpi-main-row"><div class="kpi-value sm">{{ hasReal ? (lastSuccess ? String(lastSuccess).slice(0,10) : 'Aucun') : '—' }}</div><div class="kpi-icon-box" :class="lastSuccess?'green':'red'"><i class="pi pi-save"></i></div></div><div class="kpi-sub">{{ lastSuccess ? String(lastSuccess).slice(11,19) : 'aucun COMPLETED' }}</div></article>
+      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Jobs RMAN</div><span class="kpi-tag info">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? jobs.length : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-list"></i></div></div><div class="kpi-sub">historique récent</div></article>
     </div></section>
-    <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble'},{id:'history',l:'Historique',i:'pi-history'},{id:'space',l:'Espace',i:'pi-database'},{id:'datapump',l:'DataPump',i:'pi-upload'},{id:'protection',l:'Protection',i:'pi-shield'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
+    <section class="perf-tabs panel"><div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'catalog',l:'Historique RMAN',i:'pi-history'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
       <div class="tab-content">
-        <div v-if="tab==='overview'" class="tab-pane">
-          <div class="alert bad"><i class="pi pi-exclamation-circle"></i><div><strong>Diagnostic sauvegardes</strong><p>Points d'attention détectés : sauvegarde des archive logs manquante. Consultez les recommandations prioritaires en bas de page.</p></div></div>
-          <article class="content-card"><div class="card-head"><h3>Liste de Contrôle Configuration Sauvegardes</h3><p>État de votre configuration actuelle</p></div>
-            <div class="check-sections">
-              <div class="check-sec"><h4>État opérationnel <span class="sec-pill bad">2 à vérifier</span></h4>
-                <div class="check-item bad"><div class="check-top"><strong>Fraîcheur des sauvegardes</strong><span class="badge bad">ATTENTION</span></div><p>Aucune sauvegarde trouvée. Configurez une stratégie de sauvegarde RMAN pour protéger vos données.</p></div>
-                <div class="check-item bad"><div class="check-top"><strong>Sauvegarde Archive Logs (RPO)</strong><span class="badge bad">ATTENTION</span></div><p>Aucune sauvegarde des archive logs — RPO compromis. Sans sauvegarde des archive logs, la récupération point-in-time est compromise. En cas de perte d'un fichier de données entre deux sauvegardes complètes, les transactions intermédiaires ne pourraient pas être rejouées. Planifier un job RMAN BACKUP ARCHIVELOG ALL DELETE INPUT.</p></div>
-              </div>
-              <div class="check-sec"><h4>Configuration <span class="sec-pill warn">1 à configurer</span></h4>
-                <div class="check-item ok"><div class="check-top"><strong>Mode d'archivage des logs</strong><span class="badge good">OK</span></div><p>ARCHIVELOG ✓</p></div>
-                <div class="check-item warn"><div class="check-top"><strong>Espace de récupération (FRA)</strong><span class="badge warn">À AMÉLIORER</span></div><p>FRA non utilisée (LOG_ARCHIVE_DEST actif). Vous utilisez LOG_ARCHIVE_DEST. Envisagez la FRA pour simplifier la gestion des sauvegardes.</p></div>
-              </div>
-              <div class="check-sec"><h4>Maintenance <span class="sec-pill warn">1 à maintenir</span></h4>
-                <div class="check-item ok"><div class="check-top"><strong>Politique de conservation</strong><span class="badge good">OK</span></div><p>Défaut Oracle — Par défaut ✓. Signification : Redondance de 1 copie(s) : Oracle garde au minimum 1 sauvegarde(s) complète(s) de la base.</p></div>
-                <div class="check-item warn"><div class="check-top"><strong>Autobackup Controlfile/SPFILE</strong><span class="badge warn">À AMÉLIORER</span></div><p>Désactivé. Sans backup du controlfile, la récupération devient très complexe (reconstruction manuelle du controlfile). Commande : CONFIGURE CONTROLFILE AUTOBACKUP ON.</p></div>
-                <div class="check-item ok"><div class="check-top"><strong>Purge des sauvegardes obsolètes</strong><span class="badge good">OK</span></div><p>Purge manuelle — Aucune sauvegarde obsolète détectée ✓</p></div>
-              </div>
-            </div>
-            <div class="two-col mt16"><div class="mini-state bad"><strong>RTO Actuel</strong><p>Aucune sauvegarde complète. Une sauvegarde complète est la base de toute stratégie de récupération.</p></div><div class="mini-state bad"><strong>RPO Actuel</strong><p>Aucune sauvegarde des archive logs — RPO compromis. Sans sauvegarde régulière des archive logs, la récupération point-in-time est impossible.</p></div></div>
-          </article>
-          <article class="content-card mt16"><div class="card-head"><h3>Recommandations prioritaires <span class="count-pill">3</span></h3></div>
-            <div class="reco bad"><div class="reco-top"><strong>Aucune sauvegarde RMAN détectée — Recommandé</strong><span class="badge bad">Action prioritaire</span></div><p>Aucune sauvegarde complète trouvée sur les 90 derniers jours. Planifier une stratégie RMAN pour ce périmètre.</p><div class="reco-foot"><span>Gain potentiel sur le score sauvegardes : +30%</span><button class="link-btn">Voir le script SQL</button></div></div>
-            <div class="reco bad"><div class="reco-top"><strong>Sauvegarde des archive logs à configurer</strong><span class="badge bad">Action prioritaire</span></div><p>Planifier l'ajout d'un job RMAN BACKUP ARCHIVELOG ALL DELETE INPUT.</p><div class="reco-foot"><span>Gain potentiel sur le score sauvegardes : +20%</span><button class="link-btn">Voir le script SQL</button></div></div>
-            <div class="reco warn"><div class="reco-top"><strong>AUTOBACKUP Controlfile désactivé</strong><span class="badge warn">Action prioritaire</span></div><p>Activer AUTOBACKUP du controlfile via CONFIGURE CONTROLFILE AUTOBACKUP ON.</p><div class="reco-foot"><span>Gain potentiel sur le score sauvegardes : +7%</span><button class="link-btn">Voir le script SQL</button></div></div>
-          </article>
-        </div>
-        <div v-else-if="tab==='history'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Historique des Sauvegardes</h3><p>30 derniers jours — 0 total • 0 complètes • 0 archives • 0 incr.</p></div><div class="empty-panel"><i class="pi pi-save"></i><p>Aucune sauvegarde RMAN trouvée dans les 30 derniers jours. Source : V$RMAN_BACKUP_JOB_DETAILS — fenêtre 30 jours.</p></div><div class="sql-note mt16"><strong>Démarrage rapide RMAN :</strong><pre>rman target /
-BACKUP DATABASE PLUS ARCHIVELOG;
-LIST BACKUP SUMMARY;</pre></div></article></div>
-        <div v-else-if="tab==='space'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Stockage des Sauvegardes</h3><p>Sans FRA</p></div><div class="kv-grid four"><div class="kv"><span>Sauvegardes</span><strong>0</strong></div><div class="kv"><span>Volume</span><strong>0.00 KB</strong></div><div class="kv"><span>Destinations backup</span><strong>0</strong></div><div class="kv"><span>Archives</span><strong>28 (4.25 GB)</strong></div></div><h4 class="sub-title">Destinations d'Archive</h4><div class="list-item"><span>1/1 actives</span><strong>4.25 GB (28 fichiers)</strong></div></article></div>
-        <div v-else-if="tab==='datapump'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Exports DataPump</h3><p>Aucune activité récente</p></div><div class="empty-panel"><i class="pi pi-upload"></i><p>Aucune activité DataPump récente. Exports logiques Oracle (expdp/impdp) complémentaires à RMAN.</p></div></article></div>
-        <div v-else-if="tab==='protection'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Infrastructure de Protection</h3><p>Analyse complète des mécanismes de protection Oracle</p></div><div class="two-col"><div class="mini-panel"><h4>Controlfiles</h4><p><span class="badge warn">À améliorer</span> 2 copies · 1 disque · 35.8 MB total</p><ul class="bullets"><li>/opt/oracle/oradata/FREE/control01.ctl — 17.9 MB</li><li>/opt/oracle/oradata/FREE/control02.ctl — 17.9 MB</li></ul></div><div class="mini-panel"><h4>SPFILE</h4><p><span class="badge warn">À améliorer</span> Autobackup : Désactivé</p><div class="file-box">/opt/oracle/product/26ai/dbhomeFree/dbs/spfileFREE.ora</div></div></div></article></div>
-        <div v-else class="tab-pane"><SupervisionHelpGuide domain="backups" title="Guide Complet des Sauvegardes Oracle" /></div>
-      </div>
-    </section>
+        <div v-if="tab==='overview'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>État sauvegardes</h3></div><div v-if="hasReal" class="kv-grid two"><div class="kv"><span>Dernier succès</span><strong>{{ lastSuccess || 'Aucun' }}</strong></div><div class="kv"><span>Jobs observés</span><strong>{{ jobs.length }}</strong></div></div><div v-else class="muted">Aucune donnée collectée.</div><div v-if="hasReal && !lastSuccess" class="alert warn mt16"><i class="pi pi-exclamation-triangle"></i><div><strong>Aucune sauvegarde COMPLETED trouvée</strong><p>Vérifiez la stratégie RMAN et les privilèges de lecture V$RMAN_BACKUP_JOB_DETAILS.</p></div></div></article></div>
+        <div v-else-if="tab==='catalog'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Jobs RMAN</h3><p>{{ jobs.length }} ligne(s)</p></div></div><div v-if="!hasReal" class="muted">Aucune donnée collectée.</div><div v-else-if="jobs.length===0" class="empty-panel"><i class="pi pi-info-circle"></i><p>Aucun job RMAN trouvé.</p></div><div v-else class="table-wrap"><table class="data-table"><thead><tr><th>Début</th><th>Fin</th><th>Type</th><th>Status</th><th>Durée(min)</th><th>In(GB)</th><th>Out(GB)</th></tr></thead><tbody><tr v-for="j in jobs" :key="String(j.session_key)+String(j.start_time)"><td>{{j.start_time||'—'}}</td><td>{{j.end_time||'—'}}</td><td>{{j.input_type}}</td><td><span class="badge" :class="j.status==='COMPLETED'?'good':'danger'">{{j.status}}</span></td><td>{{j.elapsed_min}}</td><td>{{j.input_gb}}</td><td>{{j.output_gb}}</td></tr></tbody></table></div></article></div>
+        <div v-else class="tab-pane"><SupervisionHelpGuide domain="backups" title="Guide des Sauvegardes Oracle" /></div>
+      </div></section>
   </SupervisionDetailShell>
 </template>
 <style scoped>

@@ -7,6 +7,8 @@ import { supervisionNavItems } from '@/composables/useSupervisionDetail'
 import type { LatestTargetState, TargetSummary } from '@/types/api'
 
 type UiState = { isLoading: { value: boolean }; isError: { value: boolean }; errorMessage: { value: string | null }; isEmpty?: { value: boolean }; state?: { value: string } }
+type VerdictReason = { view?: string; kind?: string; score?: number | null }
+
 const props = defineProps<{
   activeId: string
   target: TargetSummary | null
@@ -20,27 +22,95 @@ const props = defineProps<{
   fmtRelative: (v?: string | null) => string
   envLabel: string
   lastCheck: string | null
+  dbVersion?: string
+  uptimeLabel?: string
 }>()
 const emit = defineEmits<{ load: []; refresh: []; goNav: [item: { route?: string }]; back: []; 'update:scoreDialogVisible': [v: boolean]; 'update:scoreHover': [v: boolean]; 'update:scoreTab': [v: 'overview' | 'calculation' | 'actions'] }>()
 const dialogVisible = computed({ get: () => props.scoreDialogVisible, set: v => emit('update:scoreDialogVisible', v) })
 const hover = computed({ get: () => props.scoreHover, set: v => emit('update:scoreHover', v) })
 const tab = computed({ get: () => props.scoreTab, set: v => emit('update:scoreTab', v) })
-const scoreDomains = [
-  { name: 'Capacité', weight: 20, score: 99, tint: 'blue', icon: 'pi-database' }, { name: 'Sauvegardes', weight: 20, score: 36, tint: 'purple', icon: 'pi-save' },
-  { name: 'Performance', weight: 15, score: 82, tint: 'green', icon: 'pi-chart-line' }, { name: 'Alertes', weight: 10, score: 97, tint: 'orange', icon: 'pi-exclamation-triangle' },
-  { name: 'Sécurité', weight: 10, score: 65, tint: 'red', icon: 'pi-shield' }, { name: 'Journalisation', weight: 10, score: 75, tint: 'yellow', icon: 'pi-file-edit' },
-  { name: 'Objets', weight: 8, score: 85, tint: 'violet', icon: 'pi-box' }, { name: 'Verrous', weight: 5, score: 100, tint: 'pink', icon: 'pi-lock' },
-  { name: 'Jobs', weight: 3, score: 100, tint: 'indigo', icon: 'pi-calendar-clock' }, { name: 'Attentes', weight: 3, score: 100, tint: 'cyan', icon: 'pi-clock' },
-  { name: 'Fichiers', weight: 3, score: 85, tint: 'teal', icon: 'pi-folder-open' }, { name: 'Processus', weight: 1, score: 100, tint: 'slate', icon: 'pi-server' }
-]
-const scoreInfoDomains = [{ name: 'Licences', score: 42, note: 'Exposition informative', icon: 'pi-verified' }]
+
+const overview = computed(() => props.latest?.overview ?? null)
+const globalHealth = computed(() => overview.value?.global_health ?? null)
+const executive = computed(() => overview.value?.executive ?? null)
+const domainCards = computed(() => overview.value?.domain_cards ?? [])
+const scoreDomains = computed(() => overview.value?.score_domains ?? [])
+const scoreInfoDomains = computed(() => overview.value?.score_info_domains ?? [])
+
+const statusLabels: Record<string, string> = {
+  warning: 'Attention', critical: 'Critique', good: 'Bon', excellent: 'Excellent', unknown: 'Indéterminé'
+}
+const scoreValue = computed(() => globalHealth.value?.global_score ?? '—')
+const scoreStatus = computed(() => executive.value?.posture || statusLabels[String(globalHealth.value?.status ?? '')] || 'Indéterminé')
+const scoreBarWidth = computed(() => `${Number(globalHealth.value?.global_score ?? 0)}%`)
+
+const scoreSummary = computed(() => {
+  const domains = scoreDomains.value
+  const critical = domains.filter((d) => d.tone === 'bad' || d.tone === 'crit')
+  const warn = domains.filter((d) => d.tone === 'warn')
+  const good = domains.filter((d) => d.tone === 'good' || d.tone === 'excellent')
+  const excellent = good.filter((d) => Number(d.score ?? 0) >= 80)
+  const goodCount = good.length
+  const excellentCount = excellent.length
+  return {
+    critical, warn, good, excellent,
+    criticalCount: critical.length,
+    warnCount: warn.length,
+    goodCount,
+    excellentCount,
+    goodOnlyCount: goodCount - excellentCount
+  }
+})
+const scoreChip = computed(() => scoreSummary.value.criticalCount
+  ? `${scoreSummary.value.criticalCount} domaine(s) critique(s)`
+  : 'Aucun domaine critique')
+const criticalDomains = computed(() => scoreSummary.value.critical.map((d) => String(d.name ?? '')).filter(Boolean).join(', ') || '—')
+
+const verdictReasons = computed<VerdictReason[]>(() => {
+  const reasons = globalHealth.value?.verdict_bound_reasons
+  return Array.isArray(reasons) ? (reasons as VerdictReason[]) : []
+})
+const verdictDomains = computed(() => verdictReasons.value.map((r) => reasonName(r)).filter(Boolean).join(', ') || '—')
+const verdictLabel = computed(() => globalHealth.value?.verdict_bounded ? `Verdict borné à ${scoreStatus.value}` : 'Verdict non borné')
+
+const exampleRows = computed(() => scoreDomains.value.slice(0, 3).map((d) => ({
+  name: d.name,
+  score: d.score,
+  weight: d.weight,
+  contribution: Number(d.score ?? 0) * Number(d.weight ?? 0)
+})))
+const exampleTotal = computed(() => exampleRows.value.reduce((sum, r) => sum + r.contribution, 0))
+const exampleWeights = computed(() => exampleRows.value.reduce((sum, r) => sum + Number(r.weight ?? 0), 0))
+
+function reasonName(reason: VerdictReason) {
+  const view = String(reason?.view ?? '')
+  const card = domainCards.value.find((c) => c.view === view)
+  if (card) return String(card.name)
+  const domain = scoreDomains.value.find(
+    (d) => String(d.view ?? '') === view || String(d.name ?? '').toLowerCase() === view.toLowerCase()
+  )
+  return domain ? String(domain.name) : view
+}
+function scorePercent(score: unknown) { return score == null ? '—' : `${score}%` }
+function barWidth(score: unknown) { return `${Number(score ?? 0)}%` }
+function toneTintClass(tone?: string) {
+  if (tone === 'bad' || tone === 'crit') return 'tint-red'
+  if (tone === 'warn') return 'tint-yellow'
+  if (tone === 'good' || tone === 'excellent') return 'tint-green'
+  return 'tint-info'
+}
+function weightBadgeClass(weight: number) {
+  if (weight >= 15) return 'w-red'
+  if (weight >= 10) return 'w-orange'
+  return 'w-blue'
+}
+
 const scoreScale = [
   { range: '80-100%', label: 'Excellent', desc: 'Système en excellent état', tone: 'excellent', icon: 'pi-check-circle' },
   { range: '60-79%', label: 'Bon', desc: 'Système fonctionnel, optimisations possibles', tone: 'good', icon: 'pi-info-circle' },
   { range: '40-59%', label: 'Attention', desc: 'Attention requise, problèmes à surveiller', tone: 'warn', icon: 'pi-exclamation-triangle' },
   { range: '0-39%', label: 'Critique', desc: 'Action urgente nécessaire', tone: 'crit', icon: 'pi-times-circle' }
 ]
-function weightBadgeClass(weight: number) { if (weight >= 15) return 'w-red'; if (weight >= 10) return 'w-orange'; return 'w-blue' }
 </script>
 <template>
   <section class="detail-layout">
@@ -62,13 +132,20 @@ function weightBadgeClass(weight: number) { if (weight >= 15) return 'w-red'; if
             <div class="db-top-center">
               <div class="score-hover-wrap" @mouseenter="hover = true" @mouseleave="hover = false">
                 <button type="button" class="score-block score-block-btn" aria-haspopup="dialog" :aria-expanded="dialogVisible" aria-describedby="score-hover-card" aria-label="Voir le détail du score de santé" @click="dialogVisible = true; tab = 'overview'" @focus="hover = true" @blur="hover = false">
-                  <div class="score-value">78%</div><div class="score-sub"><div class="score-title">Score de Santé</div><div class="score-bar"><div class="score-bar-fill"></div></div><div class="score-chip">1 domaine critique : Sauvegardes</div></div>
+                  <div class="score-value">{{ scoreValue }}<template v-if="scoreValue !== '—'">%</template></div>
+                  <div class="score-sub"><div class="score-title">Score de Santé</div><div class="score-bar"><div class="score-bar-fill" :style="{ width: scoreBarWidth }"></div></div><div class="score-chip">{{ scoreChip }}</div></div>
                 </button>
                 <div v-show="hover" id="score-hover-card" class="score-hover-card" role="tooltip">
-                  <div class="hover-top"><div><div class="hover-score-row"><span class="hover-score">78%</span><i class="pi pi-exclamation-triangle hover-score-icon"></i></div><p class="hover-label">Score de Santé Global</p></div><span class="hover-status">Attention</span></div>
-                  <p class="hover-desc">Ce score évalue l'état global de votre base Oracle selon 12 indicateurs pondérés par criticité.</p>
-                  <div class="hover-verdict"><p class="hover-verdict-title">Verdict borné à Attention. Domaine(s) : Sauvegardes</p><p class="hover-verdict-text">Le score chiffré reste la mesure exacte. Le verdict global est limité à Attention tant qu'un domaine essentiel reste critique ou plafonné.</p></div>
-                  <div class="hover-repart"><p class="hover-repart-title">Répartition</p><div class="hover-repart-row"><span class="left"><i class="pi pi-times-circle crit"></i><span>Domaines critiques <span class="muted">— Sauvegardes</span></span></span><span class="val crit">1</span></div><div class="hover-repart-row"><span class="left"><i class="pi pi-exclamation-circle warn"></i><span>Domaines bons</span></span><span class="val warn">2</span></div><div class="hover-repart-row"><span class="left"><i class="pi pi-check-circle good"></i><span>Domaines excellents</span></span><span class="val good">9</span></div></div>
+                  <div class="hover-top"><div><div class="hover-score-row"><span class="hover-score">{{ scoreValue }}<template v-if="scoreValue !== '—'">%</template></span><i class="pi pi-exclamation-triangle hover-score-icon"></i></div><p class="hover-label">Score de Santé Global</p></div><span class="hover-status">{{ scoreStatus }}</span></div>
+                  <p class="hover-desc">Ce score évalue l'état global de votre base Oracle selon {{ globalHealth?.valid_views_count ?? 0 }} indicateurs pondérés par criticité.</p>
+                  <div class="hover-verdict"><p class="hover-verdict-title">{{ verdictLabel }}<template v-if="globalHealth?.verdict_bounded">. Domaine(s) : {{ verdictDomains }}</template></p><p class="hover-verdict-text">Le score chiffré reste la mesure exacte. Le verdict global est limité à {{ scoreStatus }} tant qu'un domaine essentiel reste critique ou plafonné.</p></div>
+                  <div class="hover-repart">
+                    <p class="hover-repart-title">Répartition</p>
+                    <div class="hover-repart-row"><span class="left"><i class="pi pi-times-circle crit"></i><span>Domaines critiques (&lt;40) <span v-if="scoreSummary.criticalCount" class="muted">— {{ criticalDomains }}</span></span></span><span class="val crit">{{ scoreSummary.criticalCount }}</span></div>
+                    <div class="hover-repart-row"><span class="left"><i class="pi pi-exclamation-circle warn"></i><span>Domaines en attention (40-59)</span></span><span class="val warn">{{ scoreSummary.warnCount }}</span></div>
+                    <div class="hover-repart-row"><span class="left"><i class="pi pi-check-circle good"></i><span>Domaines bons (60-79)</span></span><span class="val good">{{ scoreSummary.goodOnlyCount }}</span></div>
+                    <div class="hover-repart-row"><span class="left"><i class="pi pi-check-circle good"></i><span>Domaines excellents (&gt;=80)</span></span><span class="val good">{{ scoreSummary.excellentCount }}</span></div>
+                  </div>
                   <div class="hover-sep"></div>
                   <button type="button" class="hover-calc-btn" @click="dialogVisible = true; tab = 'calculation'; hover = false"><i class="pi pi-info-circle"></i><span>Comment est-il calculé ?</span></button>
                   <p class="hover-foot">Score calculé à chaque actualisation basé sur les métriques système Oracle</p>
@@ -77,7 +154,7 @@ function weightBadgeClass(weight: number) { if (weight >= 15) return 'w-red'; if
             </div>
             <div class="db-top-right"><div class="update-block"><div class="update-line"><i class="pi pi-clock"></i><span>Actualisé {{ fmtRelative(lastCheck) }}</span></div><div class="update-controls"><button type="button" class="mode-btn" disabled><span>Actualisation : Manuel</span><i class="pi pi-chevron-down"></i></button><button type="button" class="refresh-btn" :disabled="refreshing" @click="emit('refresh')" aria-label="Actualiser"><i class="pi" :class="refreshing ? 'pi-spin pi-spinner' : 'pi-refresh'"></i></button></div></div></div>
           </div>
-          <div class="db-header-bottom"><div class="meta-row"><span class="meta-item"><span class="meta-label">Version :</span> <strong>—</strong></span><span class="meta-sep">|</span><span class="meta-item"><i class="pi pi-clock meta-ico"></i><span class="meta-label">Disponibilité :</span> <strong>5h 59min</strong></span></div><button type="button" class="pdf-btn" disabled><i class="pi pi-file-pdf"></i><span>Exporter en PDF</span></button></div>
+          <div class="db-header-bottom"><div class="meta-row"><span class="meta-item"><span class="meta-label">Version :</span> <strong>{{ dbVersion || '—' }}</strong></span><span class="meta-sep">|</span><span class="meta-item"><i class="pi pi-clock meta-ico"></i><span class="meta-label">Disponibilité :</span> <strong>{{ uptimeLabel || '—' }}</strong></span></div><button type="button" class="pdf-btn" disabled><i class="pi pi-file-pdf"></i><span>Exporter en PDF</span></button></div>
         </header>
         <div class="detail-content"><slot /></div>
       </template>
@@ -88,9 +165,57 @@ function weightBadgeClass(weight: number) { if (weight >= 15) return 'w-red'; if
         <header class="score-modal-head"><div class="score-modal-head-left"><div class="score-modal-icon"><i class="pi pi-info-circle"></i></div><div><h2>Comprendre le Score de Santé Global</h2><p>Système de scoring Oracle professionnel</p></div></div><button type="button" class="score-close" aria-label="Fermer" @click="dialogVisible = false"><i class="pi pi-times"></i></button></header>
         <div class="score-tabs" role="tablist"><button type="button" role="tab" :aria-selected="tab==='overview'" :class="['score-tab',{active:tab==='overview'}]" @click="tab='overview'">Vue d'ensemble</button><button type="button" role="tab" :aria-selected="tab==='calculation'" :class="['score-tab',{active:tab==='calculation'}]" @click="tab='calculation'">Calcul</button><button type="button" role="tab" :aria-selected="tab==='actions'" :class="['score-tab',{active:tab==='actions'}]" @click="tab='actions'">Actions</button></div>
         <div class="score-modal-body">
-          <section v-if="tab==='overview'" class="score-pane"><h3 class="score-pane-title"><span class="title-bar blue"></span>Qu'est-ce que le Score de Santé Global ?</h3><p class="score-text">Le Score de Santé Global évalue l'état de votre base Oracle à chaque actualisation, basé sur 12 indicateurs clés : Capacité, Sauvegardes, Performance, Alertes, Sécurité, Journalisation, Objets, Verrous, Jobs, Attentes, Fichiers et Processus — chacun pondéré selon sa criticité opérationnelle.</p><div class="score-callout warn"><div class="callout-icon"><i class="pi pi-exclamation-triangle"></i></div><div class="callout-content"><h4>Verdict borné à Attention</h4><p>Le nombre affiché reste la moyenne pondérée réelle. Le verdict global est borné parce que les domaines suivants exigent une action :</p><ul class="callout-list"><li><span class="dot orange"></span><strong>Sauvegardes</strong> <span class="mini-badge crit">Critique</span> <span class="callout-score">(36%)</span></li></ul></div></div><div class="score-scale-wrap"><p class="score-section-label">Échelle d'interprétation</p><div class="scale-rows"><div v-for="row in scoreScale" :key="row.range" class="scale-row" :class="row.tone"><i class="pi scale-icon" :class="row.icon"></i><div class="scale-main"><div class="scale-top"><span class="range">{{ row.range }}</span><span class="scale-badge" :class="row.tone">{{ row.label }}</span></div><p class="desc">{{ row.desc }}</p></div></div></div></div><div class="score-keypoints"><h4>Points clés</h4><ul><li><i class="pi pi-check-circle"></i><span>Calculé à chaque actualisation depuis votre base Oracle</span></li><li><i class="pi pi-check-circle"></i><span>Pondération intelligente selon criticité</span></li><li><i class="pi pi-check-circle"></i><span>100% transparent - aucune donnée cachée</span></li><li><i class="pi pi-check-circle"></i><span>Recommandations automatiques incluses</span></li></ul></div></section>
-          <section v-else-if="tab==='calculation'" class="score-pane"><h3 class="score-pane-title"><span class="title-bar green"></span>Comment est calculé le score ?</h3><div class="formula-card"><div class="formula-kicker">Formule de calcul</div><div class="formula">Score Global = Σ(Score <span class="f-sub">domaine</span> × Poids <span class="f-sub">domaine</span>) / Σ(Poids <span class="f-sub">disponibles</span>)</div><p>Chaque vue contribue un score pondéré. Somme des (score vue × poids) / Somme des poids = score final</p><div class="example-inner"><div class="example-title"><i class="pi pi-calculator"></i><span>Exemple de calcul concret :</span></div><div class="example-lines"><div>Capacité = 85% (poids 20) → 85 × 20 = 1700</div><div>Sauvegardes = 90% (poids 20) → 90 × 20 = 1800</div><div>Performance = 70% (poids 15) → 70 × 15 = 1050</div><div class="example-total">Total = (1700 + 1800 + 1050 + ...) / (20 + 20 + 15 + ...) = Score final</div></div></div></div><div class="score-callout good"><div class="callout-icon good"><i class="pi pi-check-circle"></i></div><div class="callout-content"><h4>Cohérence garantie à 100%</h4><p>Le score d'un domaine est EXACTEMENT la même valeur :</p><ul class="check-lines"><li><span class="check-mark">✓</span><span>Dans la vue détaillée du domaine</span></li><li><span class="check-mark">✓</span><span>Dans le score de santé global</span></li><li><span class="check-mark">✓</span><span>Dans les recommandations</span></li></ul><p class="muted-note">Aucune divergence, aucun ajustement caché. Le score que vous voyez dans la vue de détail est celui utilisé dans le calcul global.</p></div></div><div class="domains-eval"><div class="domains-eval-head"><span><i class="pi pi-list-check"></i>Domaines évalués</span><span class="pill">Scores du calcul global</span></div><div class="domains-eval-list"><div v-for="d in scoreDomains" :key="d.name" class="domains-eval-row" :class="`tint-${d.tint}`"><div class="d-main"><div class="d-top"><span class="d-name"><i class="pi" :class="d.icon"></i>{{ d.name }}</span><span class="d-weight-badge" :class="weightBadgeClass(d.weight)">{{ d.weight }} pts</span></div><div class="d-bar"><div class="d-fill" :class="{ bad: d.score < 40, warn: d.score >= 40 && d.score < 80, good: d.score >= 80 }" :style="{ width: d.score + '%' }"></div></div><div class="d-score-text">{{ d.score }}%</div></div></div></div><div class="domains-info-sep">Domaines informatifs (non comptabilisés)</div><div class="domains-eval-list info-list"><div v-for="d in scoreInfoDomains" :key="d.name" class="domains-eval-row tint-info"><div class="d-main"><div class="d-top"><span class="d-name"><i class="pi" :class="d.icon"></i>{{ d.name }}</span><span class="d-weight-badge w-info">{{ d.note }}</span></div><div class="d-bar"><div class="d-fill warn" :style="{ width: d.score + '%' }"></div></div><div class="d-score-text">{{ d.score }}% —</div><p class="d-info-desc"><strong>Indice de Vigilance Licence</strong> — exposition technique aux options et packs Oracle</p></div></div></div><p class="domains-calc-note">Les 12 domaines ci-dessus sont comptabilisés dans le score global selon leur poids respectif. Licences est un indicateur stratégique de conformité contractuelle, distinct du score de santé opérationnelle.</p><div class="live-calc-card"><div class="live-calc-title"><i class="pi pi-chart-bar"></i><span>Calcul en direct avec vos données</span></div><div class="live-calc-row"><span class="live-calc-label">Votre score actuel:</span><span class="live-calc-value">78%</span><span class="live-calc-badge">Attention</span></div></div></div></section>
-          <section v-else class="score-pane"><h3 class="score-pane-title"><span class="title-bar purple"></span>Que faire selon votre score ?</h3><div class="action-tier excellent"><div class="tier-head"><i class="pi pi-check-circle"></i><h4>Score Excellent (80-100)</h4></div><p>Votre base Oracle est en excellent état. Maintenez la surveillance.</p><ul><li><span class="tier-mark">✓</span><span>Maintenir les bonnes pratiques actuelles</span></li><li><span class="tier-mark">✓</span><span>Surveiller l'évolution des tendances</span></li><li><span class="tier-mark">✓</span><span>Planifier les optimisations futures</span></li></ul></div><div class="action-tier good"><div class="tier-head"><i class="pi pi-info-circle"></i><h4>Score Bon (60-79)</h4></div><p>Bonne base, quelques améliorations possibles.</p><ul><li><span class="tier-mark">→</span><span>Identifier les domaines en attention</span></li><li><span class="tier-mark">→</span><span>Planifier des actions d'amélioration</span></li><li><span class="tier-mark">→</span><span>Surveiller les tendances à la baisse</span></li></ul></div><div class="action-tier warn"><div class="tier-head"><i class="pi pi-exclamation-triangle"></i><h4>Score Attention (40-59)</h4></div><p>Des risques existent. Actions nécessaires.</p><ul><li><span class="tier-mark">!</span><span>Prioriser les domaines critiques</span></li><li><span class="tier-mark">!</span><span>Appliquer les recommandations urgentes</span></li><li><span class="tier-mark">!</span><span>Surveiller l'évolution quotidiennement</span></li></ul></div><div class="action-tier crit"><div class="tier-head"><i class="pi pi-times-circle"></i><h4>Score Critique (&lt; 40)</h4></div><p>Stratégie nécessitant des améliorations immédiates.</p><ul><li><span class="tier-mark">⚠</span><span>Traiter les alertes critiques immédiatement</span></li><li><span class="tier-mark">⚠</span><span>Consulter un DBA si nécessaire</span></li><li><span class="tier-mark">⚠</span><span>Documenter les actions correctives</span></li></ul></div></section>
+          <section v-if="tab==='overview'" class="score-pane">
+            <h3 class="score-pane-title"><span class="title-bar blue"></span>Qu'est-ce que le Score de Santé Global ?</h3>
+            <p class="score-text">Le Score de Santé Global évalue l'état de votre base Oracle à chaque actualisation, basé sur {{ globalHealth?.valid_views_count ?? 0 }} indicateurs clés : Capacité, Sauvegardes, Performance, Alertes, Sécurité, Journalisation, Objets, Verrous, Jobs, Attentes, Fichiers et Processus — chacun pondéré selon sa criticité opérationnelle.</p>
+            <div v-if="globalHealth?.verdict_bounded" class="score-callout warn">
+              <div class="callout-icon"><i class="pi pi-exclamation-triangle"></i></div>
+              <div class="callout-content">
+                <h4>{{ verdictLabel }}</h4>
+                <p>Le nombre affiché reste la moyenne pondérée réelle. Le verdict global est borné parce que les domaines suivants exigent une action :</p>
+                <ul class="callout-list">
+                  <li v-for="(reason, i) in verdictReasons" :key="i">
+                    <span class="dot orange"></span><strong>{{ reasonName(reason) }}</strong>
+                    <span class="mini-badge crit">{{ reason.kind === 'critical' ? 'Critique' : 'Plafonné' }}</span>
+                    <span class="callout-score">({{ reason.score }}%)</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <div v-else class="score-callout neutral">
+              <div class="callout-icon"><i class="pi pi-info-circle"></i></div>
+              <div class="callout-content">
+                <h4>Verdict non borné</h4>
+                <p>Le verdict global n'est pas limité : aucun domaine essentiel ne reste critique ou plafonné.</p>
+              </div>
+            </div>
+            <div class="score-scale-wrap"><p class="score-section-label">Échelle d'interprétation</p><div class="scale-rows"><div v-for="row in scoreScale" :key="row.range" class="scale-row" :class="row.tone"><i class="pi scale-icon" :class="row.icon"></i><div class="scale-main"><div class="scale-top"><span class="range">{{ row.range }}</span><span class="scale-badge" :class="row.tone">{{ row.label }}</span></div><p class="desc">{{ row.desc }}</p></div></div></div></div>
+            <div class="score-keypoints"><h4>Points clés</h4><ul><li><i class="pi pi-check-circle"></i><span>Calculé à chaque actualisation depuis votre base Oracle</span></li><li><i class="pi pi-check-circle"></i><span>Pondération intelligente selon criticité</span></li><li><i class="pi pi-check-circle"></i><span>100% transparent - aucune donnée cachée</span></li><li><i class="pi pi-check-circle"></i><span>Recommandations automatiques incluses</span></li></ul></div>
+          </section>
+          <section v-else-if="tab==='calculation'" class="score-pane">
+            <h3 class="score-pane-title"><span class="title-bar green"></span>Comment est calculé le score ?</h3>
+            <div class="formula-card"><div class="formula-kicker">Formule de calcul</div><div class="formula">Score Global = Σ(Score <span class="f-sub">domaine</span> × Poids <span class="f-sub">domaine</span>) / Σ(Poids <span class="f-sub">disponibles</span>)</div><p>Chaque vue contribue un score pondéré. Somme des (score vue × poids) / Somme des poids = score final</p><div class="example-inner"><div class="example-title"><i class="pi pi-calculator"></i><span>Exemple de calcul concret :</span></div><div class="example-lines"><template v-if="exampleRows.length"><div v-for="row in exampleRows" :key="row.name">{{ row.name }} = {{ row.score }}% (poids {{ row.weight }}) → {{ row.score }} × {{ row.weight }} = {{ row.contribution }}</div><div class="example-total">Total = ({{ exampleTotal }}) / ({{ exampleWeights }}) = Exemple partiel sur 3 domaines · dénominateur complet : {{ globalHealth?.available_weight ?? '—' }}</div></template><div v-else>Données de score indisponibles.</div></div></div></div>
+            <div class="score-callout good"><div class="callout-icon good"><i class="pi pi-check-circle"></i></div><div class="callout-content"><h4>Cohérence garantie à 100%</h4><p>Le score d'un domaine est EXACTEMENT la même valeur :</p><ul class="check-lines"><li><span class="check-mark">✓</span><span>Dans la vue détaillée du domaine</span></li><li><span class="check-mark">✓</span><span>Dans le score de santé global</span></li><li><span class="check-mark">✓</span><span>Dans les recommandations</span></li></ul><p class="muted-note">Aucune divergence, aucun ajustement caché. Le score que vous voyez dans la vue de détail est celui utilisé dans le calcul global.</p></div></div>
+            <div class="domains-eval">
+              <div class="domains-eval-head"><span><i class="pi pi-list-check"></i>Domaines évalués</span><span class="pill">Scores du calcul global</span></div>
+              <div class="domains-eval-list">
+                <div v-for="d in scoreDomains" :key="d.name" class="domains-eval-row" :class="toneTintClass(d.tone)"><div class="d-main"><div class="d-top"><span class="d-name"><i class="pi" :class="d.icon"></i>{{ d.name }}</span><span class="d-weight-badge" :class="weightBadgeClass(d.weight ?? 0)">{{ d.weight ?? '—' }} pts</span></div><div class="d-bar"><div class="d-fill" :class="d.tone" :style="{ width: barWidth(d.score) }"></div></div><div class="d-score-text">{{ scorePercent(d.score) }}</div></div></div>
+              </div>
+              <div class="domains-info-sep">Domaines informatifs (non comptabilisés)</div>
+              <div class="domains-eval-list info-list">
+                <div v-for="d in scoreInfoDomains" :key="d.name" class="domains-eval-row tint-info"><div class="d-main"><div class="d-top"><span class="d-name"><i class="pi" :class="d.icon"></i>{{ d.name }}</span><span class="d-weight-badge w-info">{{ d.note }}</span></div><div class="d-bar"><div class="d-fill warn" :style="{ width: barWidth(d.score) }"></div></div><div class="d-score-text">{{ scorePercent(d.score) }} —</div></div></div>
+              </div>
+              <p class="domains-calc-note">Les {{ scoreDomains.length }} domaines ci-dessus sont comptabilisés dans le score global selon leur poids respectif. Les domaines informatifs sont des indicateurs stratégiques distincts du score de santé opérationnelle.</p>
+              <div class="live-calc-card"><div class="live-calc-title"><i class="pi pi-chart-bar"></i><span>Calcul en direct avec vos données</span></div><div class="live-calc-row"><span class="live-calc-label">Votre score actuel:</span><span class="live-calc-value">{{ scoreValue }}<template v-if="scoreValue !== '—'">%</template></span><span class="live-calc-badge">{{ scoreStatus }}</span></div></div>
+            </div>
+          </section>
+          <section v-else class="score-pane">
+            <h3 class="score-pane-title"><span class="title-bar purple"></span>Que faire selon votre score ?</h3>
+            <div class="action-tier excellent"><div class="tier-head"><i class="pi pi-check-circle"></i><h4>Score Excellent (&gt;=80)</h4></div><p>Votre base Oracle est en excellent état. Maintenez la surveillance.</p><ul><li><span class="tier-mark">✓</span><span>Maintenir les bonnes pratiques actuelles</span></li><li><span class="tier-mark">✓</span><span>Surveiller l'évolution des tendances</span></li><li><span class="tier-mark">✓</span><span>Planifier les optimisations futures</span></li></ul></div>
+            <div class="action-tier good"><div class="tier-head"><i class="pi pi-info-circle"></i><h4>Score Bon (60-79)</h4></div><p>Bonne base, quelques améliorations possibles.</p><ul><li><span class="tier-mark">→</span><span>Identifier les domaines en attention</span></li><li><span class="tier-mark">→</span><span>Planifier des actions d'amélioration</span></li><li><span class="tier-mark">→</span><span>Surveiller les tendances à la baisse</span></li></ul></div>
+            <div class="action-tier warn"><div class="tier-head"><i class="pi pi-exclamation-triangle"></i><h4>Score Attention (40-59)</h4></div><p>Des risques existent. Actions nécessaires.</p><ul><li><span class="tier-mark">!</span><span>Prioriser les domaines critiques</span></li><li><span class="tier-mark">!</span><span>Appliquer les recommandations urgentes</span></li><li><span class="tier-mark">!</span><span>Surveiller l'évolution quotidiennement</span></li></ul></div>
+            <div class="action-tier crit"><div class="tier-head"><i class="pi pi-times-circle"></i><h4>Score Critique (&lt;40)</h4></div><p>Stratégie nécessitant des améliorations immédiates.</p><ul><li><span class="tier-mark">⚠</span><span>Traiter les alertes critiques immédiatement</span></li><li><span class="tier-mark">⚠</span><span>Consulter un DBA si nécessaire</span></li><li><span class="tier-mark">⚠</span><span>Documenter les actions correctives</span></li></ul></div>
+          </section>
         </div>
         <footer class="score-modal-foot"><div class="score-foot-left"><span class="source-pill">Sources Standard V$</span><span class="source-note">Aucune licence Diagnostics/Tuning Pack requise</span></div><button type="button" class="score-close-btn" @click="dialogVisible = false">Fermer</button></footer>
       </div>
@@ -116,7 +241,7 @@ function weightBadgeClass(weight: number) { if (weight >= 15) return 'w-red'; if
 .db-top-left{display:flex;align-items:center;gap:.75rem;min-width:0}.db-icon-box{width:38px;height:38px;border-radius:.65rem;background:#fff7ed;color:#ea580c;display:grid;place-items:center;border:1px solid #fed7aa;flex-shrink:0}
 .db-ident{display:flex;align-items:center;gap:.6rem;min-width:0;flex-wrap:wrap}.db-name{margin:0;font-size:1.6rem;line-height:1.1;font-weight:800;color:#111827;letter-spacing:-.02em}.db-dot{color:#9ca3af;font-size:1.25rem;line-height:1}
 .env-badge{display:inline-flex;align-items:center;padding:.2rem .65rem;border-radius:999px;font-size:.72rem;font-weight:700;background:#ede9fe;color:#6d28d9}
-.db-top-center{display:flex;justify-content:center}.score-hover-wrap{position:relative;display:inline-flex;justify-content:center}.score-block{display:flex;align-items:center;gap:.75rem}.score-block-btn{appearance:none;border:1px solid #fed7aa;background:linear-gradient(180deg,#fff7ed,#fff);padding:.55rem .85rem;border-radius:.75rem;cursor:pointer;transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}.score-block-btn:hover,.score-hover-wrap:hover .score-block-btn,.score-block-btn:focus-visible{transform:translateY(-1px);box-shadow:0 8px 20px rgba(249,115,22,.12);border-color:#fb923c}.score-block-btn:focus-visible{outline:2px solid #fb923c;outline-offset:2px}.score-value{font-size:2rem;font-weight:800;color:#ea580c;line-height:1;min-width:62px}.score-sub{display:flex;flex-direction:column;align-items:flex-start;gap:.2rem}.score-title{font-size:.72rem;font-weight:600;color:#4b5563}.score-bar{width:96px;height:8px;background:#e5e7eb;border-radius:999px;overflow:hidden}.score-bar-fill{width:78%;height:100%;background:linear-gradient(90deg,#f97316,#ea580c);border-radius:999px}.score-chip{font-size:.68rem;font-weight:600;color:#9a3412;background:#ffedd5;border:1px solid #fed7aa;padding:.18rem .5rem;border-radius:999px;white-space:nowrap}
+.db-top-center{display:flex;justify-content:center}.score-hover-wrap{position:relative;display:inline-flex;justify-content:center}.score-block{display:flex;align-items:center;gap:.75rem}.score-block-btn{appearance:none;border:1px solid #fed7aa;background:linear-gradient(180deg,#fff7ed,#fff);padding:.55rem .85rem;border-radius:.75rem;cursor:pointer;transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}.score-block-btn:hover,.score-hover-wrap:hover .score-block-btn,.score-block-btn:focus-visible{transform:translateY(-1px);box-shadow:0 8px 20px rgba(249,115,22,.12);border-color:#fb923c}.score-block-btn:focus-visible{outline:2px solid #fb923c;outline-offset:2px}.score-value{font-size:2rem;font-weight:800;color:#ea580c;line-height:1;min-width:62px}.score-sub{display:flex;flex-direction:column;align-items:flex-start;gap:.2rem}.score-title{font-size:.72rem;font-weight:600;color:#4b5563}.score-bar{width:96px;height:8px;background:#e5e7eb;border-radius:999px;overflow:hidden}.score-bar-fill{width:0%;height:100%;background:linear-gradient(90deg,#f97316,#ea580c);border-radius:999px}.score-chip{font-size:.68rem;font-weight:600;color:#9a3412;background:#ffedd5;border:1px solid #fed7aa;padding:.18rem .5rem;border-radius:999px;white-space:nowrap}
 .score-hover-card{position:absolute;top:calc(100% + 10px);left:50%;width:320px;margin-left:-160px;background:#fff;border:1px solid #e5e7eb;border-radius:.65rem;box-shadow:0 20px 40px rgba(15,23,42,.16);padding:1rem;z-index:1200;text-align:left}
 .score-hover-card::before{content:"";position:absolute;top:-6px;left:50%;width:12px;height:12px;margin-left:-6px;background:#fff;border-left:1px solid #e5e7eb;border-top:1px solid #e5e7eb;transform:rotate(45deg)}
 .hover-top{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.65rem}.hover-score-row{display:flex;align-items:center;gap:.45rem}.hover-score{font-size:2rem;font-weight:800;color:#ea580c;line-height:1}.hover-score-icon{color:#f97316;font-size:1rem}.hover-label{margin:.15rem 0 0;font-size:.75rem;color:#6b7280}.hover-status{font-size:.82rem;font-weight:600;color:#ea580c;background:#fff7ed;border:1px solid #fed7aa;padding:.3rem .75rem;border-radius:999px;white-space:nowrap}
@@ -137,8 +262,8 @@ function weightBadgeClass(weight: number) { if (weight >= 15) return 'w-red'; if
 .score-tabs{display:grid;grid-template-columns:repeat(3,1fr);padding:0 1.25rem;background:#f8fafc;border-bottom:1px solid #e5e7eb}.score-tab{appearance:none;border:0;background:transparent;padding:.85rem .75rem;font-size:.95rem;font-weight:500;color:#64748b;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}.score-tab.active{color:#0f172a;font-weight:600;border-bottom-color:#64748b}
 .score-modal-body{padding:1.5rem;overflow-y:auto;background:#fff}.score-pane{animation:fadeIn .18s ease}@keyframes fadeIn{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
 .score-pane-title{display:flex;align-items:center;gap:.65rem;margin:0 0 1rem;font-size:1.2rem;color:#374151;font-weight:700}.title-bar{width:4px;height:24px;border-radius:999px;flex-shrink:0}.title-bar.blue{background:#3b82f6}.title-bar.green{background:#22c55e}.title-bar.purple{background:#a855f7}
-.score-text{margin:0 0 1.25rem;color:#4b5563;line-height:1.75;font-size:1rem}.score-callout{display:flex;gap:.85rem;padding:1rem 1.1rem;border-radius:.6rem;border:1px solid #fed7aa;border-left:4px solid #f97316;background:#fff7ed;margin:0 0 1.5rem}.score-callout.good{background:#f0fdf4;border-color:#bbf7d0;border-left-color:#22c55e}
-.callout-icon{width:28px;height:28px;color:#ea580c;display:grid;place-items:center;flex-shrink:0;margin-top:.1rem;font-size:1.35rem}.callout-icon.good{color:#22c55e}.callout-content{min-width:0}.score-callout h4{margin:0 0 .35rem;font-size:1rem;color:#9a3412;font-weight:700}.score-callout.good h4{color:#166534}.score-callout p{margin:0;color:#9a3412;font-size:.92rem;line-height:1.55}.score-callout.good p{color:#166534}
+.score-text{margin:0 0 1.25rem;color:#4b5563;line-height:1.75;font-size:1rem}.score-callout{display:flex;gap:.85rem;padding:1rem 1.1rem;border-radius:.6rem;border:1px solid #fed7aa;border-left:4px solid #f97316;background:#fff7ed;margin:0 0 1.5rem}.score-callout.good{background:#f0fdf4;border-color:#bbf7d0;border-left-color:#22c55e}.score-callout.neutral{background:#f8fafc;border-color:#e2e8f0;border-left-color:#94a3b8}
+.callout-icon{width:28px;height:28px;color:#ea580c;display:grid;place-items:center;flex-shrink:0;margin-top:.1rem;font-size:1.35rem}.callout-icon.good{color:#22c55e}.score-callout.neutral .callout-icon{color:#64748b}.callout-content{min-width:0}.score-callout h4{margin:0 0 .35rem;font-size:1rem;color:#9a3412;font-weight:700}.score-callout.good h4{color:#166534}.score-callout.neutral h4{color:#475569}.score-callout p{margin:0;color:#9a3412;font-size:.92rem;line-height:1.55}.score-callout.good p{color:#166534}.score-callout.neutral p{color:#475569}
 .callout-list,.check-lines{list-style:none;margin:.65rem 0 0;padding:0;display:flex;flex-direction:column;gap:.4rem}.callout-list li,.check-lines li{display:flex;align-items:center;gap:.5rem;font-size:.92rem;color:#9a3412}.check-lines li{color:#15803d;align-items:flex-start}.check-mark{color:#22c55e;font-weight:700;line-height:1.3}.callout-score{color:#9a3412}.mini-badge{font-size:.68rem;font-weight:700;padding:.1rem .4rem;border-radius:.25rem;background:transparent;color:#ea580c}
 .score-section-label{margin:0 0 .85rem;font-size:1rem;font-weight:600;color:#4b5563}.score-scale-wrap{margin:0 0 1.5rem}.scale-rows{display:flex;flex-direction:column;gap:.85rem}.scale-row{display:flex;gap:.9rem;align-items:flex-start;padding:1rem 1.1rem;border-radius:.65rem;border:1px solid #dbe7df}.scale-icon{font-size:1.6rem;margin-top:.1rem;flex-shrink:0}.scale-main{min-width:0;flex:1}.scale-top{display:flex;align-items:center;gap:.65rem;margin-bottom:.2rem}.scale-row .range{font-weight:800;font-size:1rem}.scale-badge{font-size:.82rem;font-weight:700;color:#fff;padding:.2rem .65rem;border-radius:.3rem;line-height:1.2}.scale-row .desc{margin:0;color:#4b5563;font-size:.92rem}
 .scale-row.excellent{background:#f0fdf4;border-color:#bbf7d0;color:#166534}.scale-row.excellent .scale-icon,.scale-row.excellent .range{color:#15803d}.scale-row.excellent .scale-badge{background:#16a34a}.scale-row.good{background:#fefce8;border-color:#fde68a;color:#854d0e}.scale-row.good .scale-icon,.scale-row.good .range{color:#ca8a04}.scale-row.good .scale-badge{background:#ca8a04}.scale-row.warn{background:#fff7ed;border-color:#fed7aa;color:#9a3412}.scale-row.warn .scale-icon,.scale-row.warn .range{color:#ea580c}.scale-row.warn .scale-badge{background:#ea580c}.scale-row.crit{background:#fef2f2;border-color:#fecaca;color:#991b1b}.scale-row.crit .scale-icon,.scale-row.crit .range{color:#dc2626}.scale-row.crit .scale-badge{background:#dc2626}

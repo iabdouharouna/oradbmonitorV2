@@ -1,46 +1,89 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
 
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, capacityData, domainSnapshot, dbVersion, uptimeLabel } = d
 type Tab = 'overview' | 'details' | 'analysis' | 'recommendations' | 'help'
 const tab = ref<Tab>('overview')
-const tabs = [
+const tabs = computed(() => [
   { id: 'overview' as Tab, l: "Vue d'ensemble", icon: 'pi-gauge' },
-  { id: 'details' as Tab, l: 'Détails', b: 5, icon: 'pi-database' },
+  { id: 'details' as Tab, l: 'Détails', b: tablespaces.value.length, icon: 'pi-database' },
   { id: 'analysis' as Tab, l: 'Analyse', icon: 'pi-chart-bar' },
   { id: 'recommendations' as Tab, l: 'Recommandations', icon: 'pi-chart-line' },
   { id: 'help' as Tab, l: 'Aide', icon: 'pi-book' },
-]
+])
 const showDetail = ref(false)
-const detailTs = ref('SYSTEM')
-function openDetail(name: string) { detailTs.value = name; showDetail.value = true; tab.value = 'details' }
-const ts = [
-  { name: 'SYSTEM', type: 'Système', pct: 99.21, alloc: '370.00 MB', used: '367.06 MB', free: '2.94 MB', auto: '32767.64 GB', state: 'watch' },
-  { name: 'SYSAUX', type: 'Système', pct: 87.29, alloc: '960.00 MB', used: '837.94 MB', free: '122.06 MB', auto: '32767.06 GB', state: 'watch' },
-  { name: 'TEMP', type: 'Temporaire', pct: 99.72, alloc: '17.08 GB', used: '17.03 GB', free: '51.20 MB', auto: '14.92 GB', state: 'temp' },
-  { name: 'UNDOTBS1', type: 'Système', pct: 16.4, alloc: '210.00 MB', used: '34.44 MB', free: '175.56 MB', auto: '32767.79 GB', state: 'ok' },
-  { name: 'USERS', type: 'Utilisateur', pct: 0, alloc: '170.00 MB', used: '0.00 MB', free: '170.00 MB', auto: '32767.83 GB', state: 'ok' },
-]
+const selected = ref<any | null>(null)
+
+const capSnap = computed(() => domainSnapshot('capacity'))
+const hasReal = computed(() => capSnap.value?.status === 'success' && !!capacityData.value)
+
+function n(v: unknown, digits = 2) {
+  const num = Number(v ?? 0)
+  return Number.isFinite(num) ? num.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits }) : '—'
+}
+function mbLabel(v: unknown) {
+  const mb = Number(v ?? 0)
+  if (!Number.isFinite(mb)) return '—'
+  if (mb >= 1024) return `${n(mb / 1024, 2)} GB`
+  return `${n(mb, 2)} MB`
+}
+
+const tablespaces = computed(() => {
+  const rows = (capacityData.value?.tablespaces as any[] | undefined) ?? []
+  return rows.map((r) => {
+    const name = String(r.name ?? '')
+    const pct = Number(r.used_pct ?? 0)
+    const type = name.toUpperCase().includes('TEMP') ? 'Temporaire' : ['SYSTEM', 'SYSAUX', 'UNDOTBS1'].includes(name.toUpperCase()) ? 'Système' : 'Utilisateur'
+    const state = pct >= 95 ? 'crit' : pct >= 85 ? 'watch' : 'ok'
+    return {
+      ...r,
+      name,
+      type,
+      pct,
+      size_mb: Number(r.size_mb ?? 0),
+      used_mb: Number(r.used_mb ?? 0),
+      free_mb: Number(r.free_mb ?? 0),
+      auto: String(r.autoextensible ?? '—'),
+      state,
+    }
+  })
+})
+
+const summary = computed(() => {
+  const s = (capacityData.value?.summary as any) ?? {}
+  const total = Number(s.total_size_mb ?? 0)
+  const used = Number(s.total_used_mb ?? 0)
+  const free = Number(s.total_free_mb ?? Math.max(total - used, 0))
+  const pct = Number(s.total_used_pct ?? (total ? (used / total) * 100 : 0))
+  const watch = tablespaces.value.filter(t => t.pct >= 85).length
+  const autoYes = tablespaces.value.filter(t => String(t.auto).toUpperCase() === 'YES').length
+  return { total, used, free, pct, watch, autoYes, count: tablespaces.value.length }
+})
+
+function openDetail(ts: any) { selected.value = ts; showDetail.value = true }
 </script>
 
 <template>
   <SupervisionDetailShell active-id="capacite" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing"
-    :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})"
+    :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','capacity'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})"
     @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
     <section class="page-intro panel">
       <div><h2 class="intro-title">Capacité Oracle</h2><p class="intro-sub">Gestion intelligente de l'espace disque et des tablespaces</p></div>
-      <div class="intro-right"><div class="score-badge"><div class="sb-label">Score de Capacité</div><div class="sb-value">99%</div></div><button class="ghost-btn" disabled><i class="pi pi-file-excel"></i><span>CSV</span></button><button class="ghost-btn" disabled><i class="pi pi-file-pdf"></i><span>PDF</span></button></div>
+      <div class="intro-right"><div class="score-badge"><div class="sb-label">Tablespaces</div><div class="sb-value" :class="hasReal ? 'ok' : ''">{{ hasReal ? summary.count : '—' }}</div></div><button class="ghost-btn" disabled><i class="pi pi-file-excel"></i><span>CSV</span></button><button class="ghost-btn" disabled><i class="pi pi-file-pdf"></i><span>PDF</span></button></div>
     </section>
+
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données capacité non collectées</strong><p>Lancez une actualisation pour collecter les tablespaces réels depuis Oracle. {{ capSnap?.error ? `Dernière erreur: ${String((capSnap.error as any).message || capSnap.error)}` : '' }}</p></div></div>
+
     <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Tablespaces à surveiller</div><span class="kpi-tag warn">Surveiller</span></div><div class="kpi-main-row"><div class="kpi-value">2</div><div class="kpi-icon-box amber"><i class="pi pi-exclamation-triangle"></i></div></div><div class="kpi-sub">Surveillance requise</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Utilisation totale</div><span class="kpi-tag warn">Surveiller</span></div><div class="kpi-main-row"><div class="kpi-value">97.2%</div><div class="kpi-icon-box amber"><i class="pi pi-chart-pie"></i></div></div><div class="kpi-sub">18.24 GB / 18.76 GB</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Protection autoextend</div><span class="kpi-tag good">Protection complète</span></div><div class="kpi-main-row"><div class="kpi-value">5/5</div><div class="kpi-icon-box green"><i class="pi pi-shield"></i></div></div><div class="kpi-sub">Protection complète</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Espace libre</div><span class="kpi-tag warn">Surveiller</span></div><div class="kpi-main-row"><div class="kpi-value sm">522.24 MB</div><div class="kpi-icon-box amber"><i class="pi pi-database"></i></div></div><div class="kpi-sub">2.8% disponible</div></article>
+      <article class="kpi-card" :class="summary.watch>0?'tone-amber':'tone-green'"><div class="kpi-top"><div class="kpi-label">Tablespaces à surveiller</div><span class="kpi-tag" :class="summary.watch>0?'warn':'good'">{{ summary.watch>0?'Surveiller':'OK' }}</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? summary.watch : '—' }}</div><div class="kpi-icon-box" :class="summary.watch>0?'amber':'green'"><i class="pi pi-exclamation-triangle"></i></div></div><div class="kpi-sub">Seuil &gt;= 85%</div></article>
+      <article class="kpi-card" :class="summary.pct>=85?'tone-amber':'tone-green'"><div class="kpi-top"><div class="kpi-label">Utilisation totale</div><span class="kpi-tag" :class="summary.pct>=85?'warn':'good'">{{ summary.pct>=85?'Surveiller':'OK' }}</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? n(summary.pct,1)+'%' : '—' }}</div><div class="kpi-icon-box" :class="summary.pct>=85?'amber':'green'"><i class="pi pi-chart-pie"></i></div></div><div class="kpi-sub">{{ hasReal ? `${mbLabel(summary.used)} / ${mbLabel(summary.total)}` : '—' }}</div></article>
+      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Protection autoextend</div><span class="kpi-tag good">Info</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? `${summary.autoYes}/${summary.count}` : '—' }}</div><div class="kpi-icon-box green"><i class="pi pi-shield"></i></div></div><div class="kpi-sub">Datafiles autoextensibles</div></article>
+      <article class="kpi-card" :class="summary.total && (summary.free/summary.total*100)<15?'tone-amber':'tone-green'"><div class="kpi-top"><div class="kpi-label">Espace libre</div><span class="kpi-tag" :class="summary.total && (summary.free/summary.total*100)<15?'warn':'good'">{{ hasReal ? n(summary.total?(summary.free/summary.total*100):0,1)+'%' : '—' }}</span></div><div class="kpi-main-row"><div class="kpi-value sm">{{ hasReal ? mbLabel(summary.free) : '—' }}</div><div class="kpi-icon-box" :class="summary.total && (summary.free/summary.total*100)<15?'amber':'green'"><i class="pi pi-database"></i></div></div><div class="kpi-sub">Disponible</div></article>
     </div></section>
 
     <section class="perf-tabs panel">
@@ -51,55 +94,59 @@ const ts = [
       </div>
       <div class="tab-content">
         <div v-if="tab==='overview'" class="tab-pane">
-          <div class="alert warn"><i class="pi pi-exclamation-triangle"></i><div><strong>Tablespaces à surveiller</strong><p>2 tablespace(s) en usage élevé (>90 %, ou >85 % pour SYSTEM/SYSAUX) avec autoextend actif. Surveillance recommandée.</p></div></div>
+          <div v-if="hasReal && summary.watch>0" class="alert warn"><i class="pi pi-exclamation-triangle"></i><div><strong>Tablespaces à surveiller</strong><p>{{ summary.watch }} tablespace(s) au-dessus du seuil de surveillance (85%). Vérifiez la croissance et l'autoextend.</p></div></div>
+          <div v-else-if="hasReal" class="alert ok"><i class="pi pi-check-circle"></i><div><strong>Capacité globale saine</strong><p>Aucun tablespace au-dessus du seuil de surveillance détecté lors de la dernière collecte.</p></div></div>
           <div class="two-col">
-            <article class="content-card"><div class="card-head"><h3>Distribution de l'utilisation de l'espace</h3></div><div class="donut-wrap"><div class="donut"><div class="donut-center"><strong>97.2%</strong><span>utilisé</span></div></div><div class="donut-legend"><div><i class="lg red"></i>TEMP (Temporaire)</div><div><i class="lg orange"></i>SYSTEM</div><div><i class="lg amber"></i>SYSAUX</div><div><i class="lg green"></i>UNDOTBS1</div><div><i class="lg slate"></i>USERS</div></div></div><div class="legend-row"><span><i class="lg red"></i>Action immédiate</span><span><i class="lg amber"></i>Surveillance (avec autoextend)</span><span><i class="lg orange"></i>Attention</span><span><i class="lg green"></i>Normal</span></div></article>
-            <article class="content-card"><div class="card-head"><h3>État des tablespaces</h3></div>
-              <div class="ts-group"><div class="ts-group-title warn">Tablespaces à surveiller (autoextend actif) (2)</div>
-                <div class="ts-mini" @click="openDetail('SYSTEM')"><div><div class="tsn">SYSTEM</div><div class="tss">Extension auto</div></div><div class="tsr"><strong class="red">99.21% utilisés</strong><span>370.00 MB</span></div></div>
-                <div class="ts-mini" @click="openDetail('SYSAUX')"><div><div class="tsn">SYSAUX</div><div class="tss">Extension auto</div></div><div class="tsr"><strong class="amber">87.29% utilisés</strong><span>960.00 MB</span></div></div>
+            <article class="content-card"><div class="card-head"><h3>État global</h3></div>
+              <div class="big-metrics" v-if="hasReal">
+                <div class="bm"><span>Utilisé</span><strong>{{ n(summary.pct,2) }}%</strong></div>
+                <div class="bm"><span>Taille totale</span><strong>{{ mbLabel(summary.total) }}</strong></div>
+                <div class="bm"><span>Utilisé</span><strong>{{ mbLabel(summary.used) }}</strong></div>
+                <div class="bm"><span>Libre</span><strong>{{ mbLabel(summary.free) }}</strong></div>
               </div>
-              <div class="ts-group"><div class="ts-group-title">Tablespaces Temporaires (1)</div><div class="ts-mini"><div><div class="tsn">TEMP</div><div class="tss">Extension auto</div></div><div class="tsr"><strong class="red">99.72% utilisés</strong><span>17.08 GB</span></div></div></div>
-              <div class="ts-group"><div class="ts-group-title">Autres tablespaces</div><div class="ts-mini"><div><div class="tsn">UNDOTBS1</div><div class="tss">Extension auto</div></div><div class="tsr"><strong class="green">16.4% utilisés</strong><span>210.00 MB</span></div></div><div class="ts-mini"><div><div class="tsn">USERS</div><div class="tss">Extension auto</div></div><div class="tsr"><strong class="green">0% utilisés</strong><span>170.00 MB</span></div></div></div>
+              <div v-else class="muted">Aucune donnée collectée.</div>
+            </article>
+            <article class="content-card"><div class="card-head"><h3>Tablespaces critiques/surveillés</h3></div>
+              <div v-if="hasReal">
+                <div class="ts-mini" v-for="ts in tablespaces.filter(t=>t.pct>=85).slice(0,8)" :key="ts.name" @click="openDetail(ts)">
+                  <div><div class="tsn">{{ ts.name }}</div><div class="tss">{{ ts.type }} · Autoextend {{ ts.auto }}</div></div>
+                  <div class="tsr"><strong :class="ts.pct>=95?'red':'amber'">{{ n(ts.pct,2) }}% utilisés</strong><span>{{ mbLabel(ts.size_mb) }}</span></div>
+                </div>
+                <div v-if="tablespaces.filter(t=>t.pct>=85).length===0" class="muted">Aucun tablespace en surveillance.</div>
+              </div>
+              <div v-else class="muted">—</div>
             </article>
           </div>
         </div>
+
         <div v-else-if="tab==='details'" class="tab-pane">
           <article class="content-card">
-            <div class="card-head row"><h3>Tous les tablespaces</h3><div class="muted">5 / 5</div></div>
-            <div class="table-tools"><div class="search-box"><i class="pi pi-search"></i><span>Rechercher</span></div><label class="toggle-fake"><span>Critiques uniquement</span><span class="switch"></span></label></div>
-            <div class="table-wrap"><table class="data-table"><thead><tr><th>Tablespace</th><th>Type</th><th>Utilisation</th><th>Alloué</th><th>Utilisé</th><th>Libre</th><th>Extension auto</th></tr></thead><tbody>
-<tr><td><strong>TEMP</strong></td><td>Temporaire</td><td><span class="usage-bad">99.72%</span></td><td>17.08 GB</td><td>17.03 GB</td><td>51.20 MB</td><td><span class="badge warn">14.92 GB</span></td></tr>
-<tr><td><strong>SYSTEM</strong></td><td>Système</td><td><span class="usage-bad">99.21%</span></td><td>370.00 MB</td><td>367.06 MB</td><td>2.94 MB</td><td><span class="badge warn">32767.64 GB</span></td></tr>
-<tr><td><strong>SYSAUX</strong></td><td>Système</td><td><span class="usage-warn">87.29%</span></td><td>960.00 MB</td><td>837.94 MB</td><td>122.06 MB</td><td><span class="badge warn">32767.06 GB</span></td></tr>
-<tr><td><strong>UNDOTBS1</strong></td><td>Système</td><td><span class="usage-ok">16.4%</span></td><td>210.00 MB</td><td>34.44 MB</td><td>175.56 MB</td><td><span class="badge warn">32767.79 GB</span></td></tr>
-<tr><td><strong>USERS</strong></td><td>Utilisateur</td><td><span class="usage-ok">0%</span></td><td>170.00 MB</td><td>0.00 MB</td><td>170.00 MB</td><td><span class="badge warn">32767.83 GB</span></td></tr>
-</tbody></table></div>
-            <div class="table-foot">Affichage de 5 sur 5 tablespaces <span>Total alloué: 18.76 GB | Total utilisé: 18.24 GB</span></div>
+            <div class="card-head row"><h3>Tous les tablespaces</h3><div class="muted">{{ tablespaces.length }} / {{ tablespaces.length }}</div></div>
+            <div class="table-wrap" v-if="hasReal"><table class="data-table"><thead><tr><th>Tablespace</th><th>Type</th><th>Utilisation</th><th>Taille</th><th>Utilisé</th><th>Libre</th><th>Extension auto</th></tr></thead><tbody>
+              <tr v-for="ts in tablespaces" :key="ts.name" class="clickable" @click="openDetail(ts)">
+                <td><strong>{{ ts.name }}</strong></td><td>{{ ts.type }}</td>
+                <td><span :class="ts.pct>=95?'usage-bad':ts.pct>=85?'usage-warn':'usage-ok'">{{ n(ts.pct,2) }}%</span></td>
+                <td>{{ mbLabel(ts.size_mb) }}</td><td>{{ mbLabel(ts.used_mb) }}</td><td>{{ mbLabel(ts.free_mb) }}</td>
+                <td><span class="badge" :class="String(ts.auto).toUpperCase()==='YES'?'warn':'ok'">{{ ts.auto }}</span></td>
+              </tr>
+            </tbody></table></div>
+            <div v-else class="muted">Aucune donnée collectée.</div>
+            <div class="table-foot" v-if="hasReal">Affichage de {{ tablespaces.length }} tablespaces <span>Total: {{ mbLabel(summary.total) }} | Utilisé: {{ mbLabel(summary.used) }}</span></div>
           </article>
 
-          <div v-if="showDetail" class="detail-overlay" @click.self="showDetail=false">
+          <div v-if="showDetail && selected" class="detail-overlay" @click.self="showDetail=false">
             <div class="detail-modal" role="dialog" aria-modal="true" aria-label="Détails tablespace">
-              <div class="detail-modal-head"><div class="dmh-left"><div class="dmh-ico"><i class="pi pi-database"></i></div><div><h3>Détails</h3><p>{{detailTs}}</p></div></div><button class="dmh-close" @click="showDetail=false" aria-label="Fermer"><i class="pi pi-times"></i></button></div>
+              <div class="detail-modal-head"><div class="dmh-left"><div class="dmh-ico"><i class="pi pi-database"></i></div><div><h3>Détails</h3><p>{{ selected.name }}</p></div></div><button class="dmh-close" @click="showDetail=false" aria-label="Fermer"><i class="pi pi-times"></i></button></div>
               <div class="detail-modal-body">
-                <div class="detail-status-row"><div class="status-left"><i class="pi pi-eye"></i><div><span class="slabel">Statut</span><strong class="amber">Surveillance</strong></div></div><div class="status-chip"><i class="pi pi-exclamation-triangle"></i>99.2% utilisé</div></div>
-                <div class="usage-block"><div class="ub-top"><span>Utilisation</span><strong>99.2%</strong></div><div class="ub-bar"><div style="width:99.2%"></div></div></div>
+                <div class="detail-status-row"><div class="status-left"><i class="pi pi-eye"></i><div><span class="slabel">Utilisation</span><strong :class="selected.pct>=95?'red':selected.pct>=85?'amber':'green'">{{ n(selected.pct,2) }}%</strong></div></div><div class="status-chip"><i class="pi pi-database"></i>{{ selected.type }}</div></div>
+                <div class="usage-block"><div class="ub-top"><span>Utilisation</span><strong>{{ n(selected.pct,2) }}%</strong></div><div class="ub-bar"><div :style="{width: Math.min(selected.pct,100)+'%'}"></div></div></div>
                 <div class="detail-grid">
-                  <div class="detail-kv blue"><span>Espace utilisé</span><strong>367.06</strong><small>MB</small></div><div class="detail-kv green"><span>Espace libre</span><strong>2.94</strong><small>MB</small></div><div class="detail-kv slate"><span>Taille allouée</span><strong>370.00</strong><small>MB</small></div><div class="detail-kv green2"><span>Extension auto</span><strong>✓</strong><small>Activée</small></div>
+                  <div class="detail-kv blue"><span>Espace utilisé</span><strong>{{ mbLabel(selected.used_mb) }}</strong></div>
+                  <div class="detail-kv green"><span>Espace libre</span><strong>{{ mbLabel(selected.free_mb) }}</strong></div>
+                  <div class="detail-kv slate"><span>Taille</span><strong>{{ mbLabel(selected.size_mb) }}</strong></div>
+                  <div class="detail-kv green2"><span>Extension auto</span><strong>{{ selected.auto }}</strong></div>
                 </div>
-                <div class="expand-card"><div class="expand-head"><i class="pi pi-bolt"></i><span>Détails de l'extension automatique</span></div><div class="detail-grid two"><div class="detail-kv"><span>MAXSIZE</span><strong>32768.00 GB</strong></div><div class="detail-kv"><span>Croissance totale disponible</span><strong class="green">32767.64 GB</strong></div></div></div>
-                <div class="expand-card"><div class="expand-head"><i class="pi pi-database"></i><span>Fichiers du tablespace (1)</span></div>
-                  <div class="file-box"><div class="file-name"><span class="fnum">1</span><span class="fname">/opt/oracle/oradata/FREE/FREEPDB1/system01.dbf</span><span class="ok">✓ Disponible</span></div><div class="detail-grid four"><div class="detail-kv"><span>Taille actuelle</span><strong>369.66 MB</strong></div><div class="detail-kv"><span>MAXSIZE</span><strong>32768.00 GB</strong></div><div class="detail-kv"><span>Extension auto</span><strong class="green">✓ Activée</strong></div><div class="detail-kv"><span>Utilisation</span><strong class="red">99.5%</strong></div></div></div>
-                </div>
-                <div class="expand-card"><div class="expand-head"><i class="pi pi-code"></i><span>Commandes SQL recommandées</span><span class="count">1</span></div>
-                  <div class="sql-note warn"><strong>Exemples de commandes SQL à adapter</strong><p>Ces commandes sont des modèles génériques. Remplacez les chemins et valeurs selon votre environnement avant exécution.</p></div>
-                  <div class="sql-block"><div class="sql-title">Ajouter un nouveau datafile</div><div class="sql-desc">Distribue la charge sur plusieurs fichiers et augmente la capacité totale</div><pre>-- Ajout d'un nouveau datafile avec autoextend
-ALTER TABLESPACE SYSTEM
-  ADD DATAFILE '&lt;new_datafile_path&gt;' SIZE 5G
-  AUTOEXTEND ON NEXT 1G MAXSIZE 49152G;</pre></div>
-                  <div class="sql-note info"><strong>Valeurs indicatives :</strong><p>Les pourcentages d'extension (+30%, +15%, +5%) sont calculés automatiquement selon la taille du tablespace. Ajustez-les en fonction de votre croissance réelle et de votre espace disque disponible.</p></div>
-                </div>
-                <div class="sql-note warn"><strong>Surveillance recommandée</strong><p>Ce tablespace est en usage élevé (au-delà de son seuil de surveillance) mais dispose encore de 32767.64 GB grâce à l'extension automatique. Surveillez la croissance et planifiez une extension préventive.</p></div>
+                <div class="sql-note info"><strong>Source réelle</strong><p>Données collectées depuis les vues Oracle (`DBA_DATA_FILES`, `DBA_FREE_SPACE`, `DBA_TEMP_FILES`, `DBA_TEMP_FREE_SPACE`) lors de la dernière actualisation.</p></div>
               </div>
               <div class="detail-modal-foot"><button class="close-btn" @click="showDetail=false">Fermer</button></div>
             </div>
@@ -107,34 +154,29 @@ ALTER TABLESPACE SYSTEM
         </div>
 
         <div v-else-if="tab==='analysis'" class="tab-pane">
-          <div class="two-col">
-            <article class="content-card"><div class="card-head"><h3>Répartition de l'espace</h3><p>Par type de tablespace</p></div>
-              <div class="alloc-row"><div class="alloc-top"><span>Espace système</span><strong>98.2% utilisé</strong></div><div class="big-bar"><div style="width:98.2%"></div></div><div class="alloc-sub">18.24 GB sur 18.59 GB</div></div>
-              <div class="alloc-row"><div class="alloc-top"><span>Espace utilisateur</span><strong>0.0% utilisé</strong></div><div class="big-bar green"><div style="width:0%"></div></div><div class="alloc-sub">0.00 MB sur 170.00 MB</div></div>
-            </article>
-            <article class="content-card"><div class="card-head"><h3>Top 10 tablespaces par taille</h3></div><div class="top-list">
-              <div v-for="(r,i) in ts" :key="r.name" class="top-row"><span class="rank">#{{i+1}}</span><span class="tn">{{r.name}}</span><span class="tv">{{r.used}} / {{r.alloc}}</span><div class="mini-bar flex1"><div :style="{width:r.pct+'%'}" :class="r.state"></div></div></div>
+          <div class="two-col" v-if="hasReal">
+            <article class="content-card"><div class="card-head"><h3>Top tablespaces par utilisation</h3></div><div class="top-list">
+              <div v-for="(r,i) in [...tablespaces].sort((a,b)=>b.pct-a.pct).slice(0,10)" :key="r.name" class="top-row"><span class="rank">#{{i+1}}</span><span class="tn">{{r.name}}</span><span class="tv">{{ mbLabel(r.used_mb) }} / {{ mbLabel(r.size_mb) }}</span><div class="mini-bar flex1"><div :style="{width:Math.min(r.pct,100)+'%'}" :class="r.state"></div></div></div>
             </div></article>
+            <article class="content-card"><div class="card-head"><h3>Analyse rapide</h3></div>
+              <div class="grow-row" v-for="r in tablespaces.filter(t=>t.pct>=85)" :key="r.name"><strong>{{r.name}}</strong><span :class="String(r.auto).toUpperCase()==='YES'?'ok':'red'">Autoextend {{ r.auto }}</span><span :class="r.pct>=95?'red':'amber'">{{ n(r.pct,1) }}%</span><p>Surveiller la croissance et l'espace disque sous-jacent. Marge libre actuelle: {{ mbLabel(r.free_mb) }}.</p></div>
+              <div v-if="tablespaces.filter(t=>t.pct>=85).length===0" class="muted">Aucun tablespace en seuil de surveillance.</div>
+            </article>
           </div>
-          <article class="content-card mt16"><div class="card-head"><h3>Analyse de croissance</h3><p>Analyse basée sur l'utilisation actuelle et la configuration autoextend.</p></div>
-            <div class="ts-group"><div class="ts-group-title warn">Tablespaces à surveiller (autoextend actif) (2)</div><div class="grow-row"><strong>SYSTEM</strong><span class="ok">✓ Autoextend actif</span><span class="red">99.2%</span><p>32767.64 GB encore disponible grâce à l'autoextend. Surveiller la croissance et planifier une extension future.</p></div><div class="grow-row"><strong>SYSAUX</strong><span class="ok">✓ Autoextend actif</span><span class="amber">87.3%</span><p>32767.06 GB encore disponible grâce à l'autoextend. Surveiller la croissance et planifier une extension future.</p></div></div>
-            <div class="alert info mt12"><i class="pi pi-info-circle"></i><div><strong>Recommandation globale</strong><p>2 tablespace(s) en surveillance : autoextend actif et marge disponible. L'échéancier détaillé par tablespace est dans l'onglet Recommandations.</p></div></div>
-          </article>
+          <div v-else class="muted">Aucune donnée collectée.</div>
         </div>
 
         <div v-else-if="tab==='recommendations'" class="tab-pane">
-          <div class="reco-headline"><h3>Analyse de vos 5 tablespaces</h3></div>
-          <div class="reco-summary"><div class="rs"><strong>0</strong><span>actions urgentes</span></div><div class="rs warn"><strong>2</strong><span>surveillances</span></div><div class="rs"><strong>0</strong><span>préventives</span></div></div>
-          <div class="alert ok"><i class="pi pi-check-circle"></i><div><strong>Situation sous contrôle.</strong><p>2 tablespace(s) nécessitent une surveillance régulière.</p></div></div>
-          <h4 class="sub-title">Surveillance renforcée (avec autoextend actif)</h4>
-          <article class="reco-card" v-for="(r,idx) in [{n:'SYSTEM',pct:'99.21%',margin:'32767.64 GB',max:'32768.00 GB',used:'367.06 MB',alloc:'370.00 MB',sql:`-- Ajout d'un nouveau datafile avec autoextend\nALTER TABLESPACE SYSTEM\n  ADD DATAFILE '<new_datafile_path>' SIZE 5G\n  AUTOEXTEND ON NEXT 1G MAXSIZE 49152G;`},{n:'SYSAUX',pct:'87.29%',margin:'32767.06 GB',max:'32768.00 GB',used:'837.94 MB',alloc:'960.00 MB',sql:`-- Redimensionnement d'un datafile existant\nALTER DATABASE DATAFILE '<datafile_path>' RESIZE 2G;` }]" :key="r.n">
-            <div class="reco-top"><div><span class="reco-num">{{idx+1}}.</span><h5>Surveiller {{r.n}}</h5></div><span class="kpi-tag warn">Surveillance</span></div>
-            <div class="reco-meta"><span>Effort: Faible</span><span>Risque: Moyen</span><span>Délai : Revue annuelle</span><span class="reco-margin">{{r.margin}}</span></div>
-            <p>Utilisation actuelle : {{r.pct}} • Marge avant MAXSIZE : {{r.margin}} ✓ Autoextend</p>
-            <div class="plan-box"><div class="plan-title">Plan de surveillance:</div><ul><li>Surveillance annuelle suffisante - Marge très confortable</li><li>Vérifier l'espace disque disponible sur le serveur</li></ul></div>
-            <button class="link-btn" @click="detailTs=r.n; showDetail=true">Voir les détails (Pourquoi, Conséquences, SQL)</button>
+          <article class="content-card"><div class="card-head"><h3>Recommandations</h3><p>Basées sur les dernières métriques collectées</p></div>
+            <div v-if="!hasReal" class="muted">Collectez les métriques de capacité pour générer des recommandations.</div>
+            <div v-else>
+              <div v-if="tablespaces.filter(t=>t.pct>=95).length===0 && tablespaces.filter(t=>t.pct>=85).length===0" class="alert ok"><i class="pi pi-check-circle"></i><div><strong>Pas d'action immédiate détectée</strong><p>Les tablespaces collectés sont sous les seuils de surveillance.</p></div></div>
+              <div v-for="(r,idx) in tablespaces.filter(t=>t.pct>=85)" :key="r.name" class="reco-card">
+                <div class="reco-top"><div><span class="reco-num">{{idx+1}}.</span><h5>Surveiller {{r.name}}</h5></div><span class="kpi-tag warn">{{ r.pct>=95 ? 'Prioritaire' : 'Surveillance' }}</span></div>
+                <p>Utilisation: {{ n(r.pct,2) }}% · Libre: {{ mbLabel(r.free_mb) }} · Taille: {{ mbLabel(r.size_mb) }} · Autoextend: {{ r.auto }}</p>
+              </div>
+            </div>
           </article>
-          <div class="muted mt12">Pour plus d'informations sur la gestion de l'espace et les bonnes pratiques, consultez l'onglet <button class="link-inline" @click="tab='help'">Aide</button>.</div>
         </div>
 
         <div v-else class="tab-pane"><SupervisionHelpGuide domain="capacity" title="Guide de Gestion de l'Espace Oracle" /></div>

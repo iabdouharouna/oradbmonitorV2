@@ -1,53 +1,63 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
-type Tab='overview'|'sessions'|'history'|'analysis'|'help'
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, waitsData, domainSnapshot, dbVersion, uptimeLabel } = d
+type Tab='overview'|'history'|'help'
 const tab = ref<Tab>('overview')
-const waitEvents = [{"n": "direct path writeÉcriture directe - Opérations de tri ou chargement", "c": "Disque (données)", "q": "", "d": "direct path writeÉcriture directe - Opérations de tri ou chargement", "p": 31.04, "o": "2 762", "m": "1ms", "t": "3s"}, {"n": "db file sequential readLecture d'un seul bloc (accès par index)", "c": "Disque (données)", "q": "", "d": "db file sequential readLecture d'un seul bloc (accès par index)", "p": 18.82, "o": "11 962", "m": "<1ms", "t": "2s"}, {"n": "resmgr:cpu quantum", "c": "Planificateur", "q": "", "d": "resmgr:cpu quantum", "p": 7.58, "o": "25", "m": "34ms", "t": "<1s"}, {"n": "enq: CR - block range reuse ckpt", "c": "Autres", "q": "", "d": "enq: CR - block range reuse ckpt", "p": 5.53, "o": "177", "m": "4ms", "t": "<1s"}, {"n": "enq: RO - fast object reuse", "c": "Verrous app", "q": "", "d": "enq: RO - fast object reuse", "p": 5.35, "o": "57", "m": "11ms", "t": "<1s"}, {"n": "db file scattered readLecture de plusieurs blocs (full table scan)", "c": "Disque (données)", "q": "", "d": "db file scattered readLecture de plusieurs blocs (full table scan)", "p": 4.82, "o": "1 057", "m": "<1ms", "t": "<1s"}, {"n": "direct path sync", "c": "Disque (données)", "q": "", "d": "direct path sync", "p": 4.73, "o": "7", "m": "75ms", "t": "<1s"}, {"n": "log file syncAttente de l'écriture du commit dans les journaux", "c": "Validation", "q": "", "d": "log file syncAttente de l'écriture du commit dans les journaux", "p": 4.55, "o": "306", "m": "2ms", "t": "<1s"}, {"n": "latch: shared pool", "c": "Contention", "q": "", "d": "latch: shared pool", "p": 3.57, "o": "1 728", "m": "<1ms", "t": "<1s"}, {"n": "SQL*Net break/reset to client", "c": "Verrous app", "q": "", "d": "SQL*Net break/reset to client", "p": 2.32, "o": "840", "m": "<1ms", "t": "<1s"}, {"n": "kksfbc child completion", "c": "Autres", "q": "", "d": "kksfbc child completion", "p": 1.78, "o": "4", "m": "50ms", "t": "<1s"}, {"n": "direct path readLecture directe (bypass buffer cache) - Grandes tables", "c": "Disque (données)", "q": "", "d": "direct path readLecture directe (bypass buffer cache) - Grandes tables", "p": 1.34, "o": "4 447", "m": "0ms", "t": "<1s"}, {"n": "SQL*Net more data to client", "c": "Réseau client", "q": "", "d": "SQL*Net more data to client", "p": 1.25, "o": "13 460", "m": "0ms", "t": "<1s"}, {"n": "library cache lockVerrou sur le cache de bibliothèque - Compilation SQL", "c": "Contention", "q": "", "d": "library cache lockVerrou sur le cache de bibliothèque - Compilation SQL", "p": 0.8, "o": "6", "m": "15ms", "t": "<1s"}, {"n": "Disk file operations I/OOpérations fichiers (création/suppression) - Normal si peu fréquent", "c": "Disque (données)", "q": "", "d": "Disk file operations I/OOpérations fichiers (création/suppression) - Normal si peu fréquent", "p": 0.8, "o": "526", "m": "<1ms", "t": "<1s"}, {"n": "Allocate UGA memory from OS", "c": "Autres", "q": "", "d": "Allocate UGA memory from OS", "p": 0.62, "o": "12 606", "m": "0ms", "t": "<1s"}, {"n": "Data file init write", "c": "Disque (données)", "q": "", "d": "Data file init write", "p": 0.62, "o": "144", "m": "<1ms", "t": "<1s"}, {"n": "control file parallel writeÉcriture parallèle des fichiers de contrôle", "c": "Disque (système)", "q": "", "d": "control file parallel writeÉcriture parallèle des fichiers de contrôle", "p": 0.45, "o": "25", "m": "2ms", "t": "<1s"}, {"n": "SQL*Net message to client", "c": "Réseau client", "q": "", "d": "SQL*Net message to client", "p": 0.45, "o": "2 375", "m": "0ms", "t": "<1s"}, {"n": "cursor: pin S wait on X", "c": "Contention", "q": "", "d": "cursor: pin S wait on X", "p": 0.45, "o": "22", "m": "3ms", "t": "<1s"}]
+
+const snap = computed(() => domainSnapshot('waits'))
+const hasReal = computed(() => snap.value?.status === 'success' && !!waitsData.value)
+const waitClasses = computed(() => (waitsData.value?.wait_classes as any[] || []).map(r => ({
+  wait_class: String(r.wait_class ?? ''), time_waited_s: Number(r.time_waited_s ?? 0), total_waits: Number(r.total_waits ?? 0)
+})))
+const topEvents = computed(() => (waitsData.value?.top_events as any[] || []).map(r => ({
+  event: String(r.event ?? ''), wait_class: String(r.wait_class ?? ''), total_waits: Number(r.total_waits ?? 0), time_waited_s: Number(r.time_waited_s ?? 0), avg_wait_ms: Number(r.avg_wait_ms ?? 0)
+})))
+const totalWaitS = computed(() => waitClasses.value.reduce((a,b)=>a + Number(b.time_waited_s||0),0))
+function pct(v:number){ return totalWaitS.value>0 ? (v/totalWaitS.value*100) : 0 }
+function fmtS(v:number){ if (v >= 3600) return (v/3600).toFixed(2)+'h'; if (v >= 60) return (v/60).toFixed(2)+'min'; return v.toFixed(2)+'s' }
 </script>
 <template>
-  <SupervisionDetailShell active-id="attentes" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Événements d'attente Oracle</h2><p class="intro-sub">Analyse des temps d'attente et goulots d'étranglement</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Score d'Attentes</div><div class="sb-value">100%</div></div></div></section>
+  <SupervisionDetailShell active-id="attentes" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','waits'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
+    <section class="page-intro panel"><div><h2 class="intro-title">Événements d'attente Oracle</h2><p class="intro-sub">Analyse des temps d'attente depuis V$SYSTEM_WAIT_CLASS / V$SYSTEM_EVENT</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Classes d'attente</div><div class="sb-value">{{ hasReal ? waitClasses.length : '—' }}</div></div></div></section>
+
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données attentes non collectées</strong><p>Lancez une actualisation pour collecter les attentes réelles. {{ snap?.error ? `Dernière erreur: ${String((snap.error as any).message || snap.error)}` : '' }}</p></div></div>
+
     <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Instantané Sessions en attente</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box green"><i class="pi pi-clock"></i></div></div><div class="kpi-sub">Aucune session bloquée</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Instantané Attentes critiques</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box green"><i class="pi pi-check-circle"></i></div></div><div class="kpi-sub">Aucune session bloquée</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Depuis le démarrage Latence I/O</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value sm">0.31ms</div><div class="kpi-icon-box green"><i class="pi pi-chart-line"></i></div></div><div class="kpi-sub">Excellent (&lt; 5 ms) · Seuil Oracle OLTP : 10 ms</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Depuis le démarrage Classes problématiques</div><span class="kpi-tag good">Optimal</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box green"><i class="pi pi-shield"></i></div></div><div class="kpi-sub">Toutes les classes normales</div></article>
+      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Classes d'attente</div><span class="kpi-tag good">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? waitClasses.length : '—' }}</div><div class="kpi-icon-box green"><i class="pi pi-clock"></i></div></div><div class="kpi-sub">hors Idle</div></article>
+      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Top événements</div><span class="kpi-tag good">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? topEvents.length : '—' }}</div><div class="kpi-icon-box green"><i class="pi pi-list"></i></div></div><div class="kpi-sub">V$SYSTEM_EVENT</div></article>
+      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Temps cumulé</div><span class="kpi-tag info">Depuis démarrage</span></div><div class="kpi-main-row"><div class="kpi-value sm">{{ hasReal ? fmtS(totalWaitS) : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-chart-line"></i></div></div><div class="kpi-sub">wait classes non-idle</div></article>
+      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Collecté</div><span class="kpi-tag info">Snapshot</span></div><div class="kpi-main-row"><div class="kpi-value sm">{{ hasReal ? fmtRelative(snap?.collected_at as string) : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-refresh"></i></div></div><div class="kpi-sub">dernière collecte</div></article>
     </div></section>
+
     <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble'},{id:'sessions',l:'En direct',i:'pi-list'},{id:'history',l:'Historique',i:'pi-history'},{id:'analysis',l:'Analyse',i:'pi-chart-bar'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
+      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'history',l:'Top événements',i:'pi-history'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
       <div class="tab-content">
         <div v-if="tab==='overview'" class="tab-pane">
-          <div class="alert ok"><i class="pi pi-check-circle"></i><div><strong>Diagnostic des attentes</strong><p>Profil d'attente sain. Les I/O disque dominent à 62%, ce qui est typique d'une base OLTP avec des lectures de données fréquentes. Latence I/O dans les normes Oracle.</p></div></div>
-          <article class="content-card"><div class="card-head row"><div><h3>Principaux événements d'attente</h3><p>% = part du temps d'attente total · Depuis le démarrage</p></div><span class="badge info">Top 5</span></div>
-            <div class="wait-table">
-              <div class="wt-row" v-for="w in waitEvents" :key="w.n">
-                <div class="wt-main"><div class="wt-name"><strong>{{w.n}}</strong><span class="wt-class">{{w.c}}</span><span v-if="w.q" class="badge good sm">{{w.q}}</span></div><div class="wt-desc">{{w.d}}</div><div class="wt-bar"><div :style="{width:w.p+'%'}"></div></div></div>
-                <div class="wt-metrics"><div><strong>{{w.p}}%</strong><span>impact</span></div><div><strong>{{w.o}}</strong><span>Occurrences</span></div><div><strong>{{w.m}}</strong><span>Moy.</span></div><div><strong>{{w.t}}</strong><span>Total</span></div></div>
-              </div>
-            </div>
-            <button class="link-btn mt12">Voir les principaux événements (20)</button>
-          </article>
-          <article class="content-card mt16"><div class="card-head"><h3>Distribution des attentes par classe</h3><p>Depuis le démarrage</p></div>
-            <div class="class-list">
-              <div class="class-row" v-for="c in [{n:'Disque (données) (User I/O)',e:'10 événements',t:'7s',m:'Moy/evt: <1ms',p:62.4,d:'Temps passé à lire/écrire vos données sur le disque. Un pourcentage élevé peut indiquer un stockage lent ou un manque de mémoire cache.'},{n:'Autres (Other)',e:'25 événements',t:'1s',m:'Moy/evt: <1ms',p:9.5,d:'Attentes non classifiées dans les catégories standard Oracle.'},{n:'Verrous app (Application)',e:'2 événements',t:'<1s',m:'Moy/evt: <1ms',p:7.7,d:'Attentes causées par l\'application (LOCK TABLE, verrous explicites). L\'application contrôle ces attentes.'},{n:'Planificateur (Scheduler)',e:'1 événements',t:'<1s',m:'Moy/evt: 34ms',p:7.6,d:'Attentes liées au planificateur Oracle (jobs, tâches programmées).'},{n:'Contention (Concurrency)',e:'12 événements',t:'<1s',m:'Moy/evt: <1ms',p:7.3,d:'Attentes liées à la contention mémoire/interne.'}]" :key="c.n">
-                <div class="cr-head"><strong>{{c.n}}</strong><span>{{c.e}} · {{c.t}} · {{c.m}}</span><strong class="cr-pct">{{c.p}}%</strong></div>
-                <div class="wt-bar"><div :style="{width:c.p+'%'}"></div></div><p class="cr-desc">{{c.d}}</p>
+          <article class="content-card"><div class="card-head row"><div><h3>Distribution des attentes par classe</h3><p>Depuis le démarrage · hors Idle</p></div></div>
+            <div v-if="!hasReal" class="muted">Aucune donnée collectée.</div>
+            <div v-else class="class-list">
+              <div class="class-row" v-for="c in waitClasses" :key="c.wait_class">
+                <div class="cr-head"><strong>{{ c.wait_class }}</strong><span>{{ c.total_waits.toLocaleString() }} waits · {{ fmtS(c.time_waited_s) }}</span><strong class="cr-pct">{{ pct(c.time_waited_s).toFixed(2) }}%</strong></div>
+                <div class="wt-bar"><div :style="{width:pct(c.time_waited_s)+'%'}"></div></div>
               </div>
             </div>
           </article>
         </div>
-        <div v-else-if="tab==='sessions'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Aucune session en attente</h3><p>Excellent ! Aucune session utilisateur n'est actuellement bloquée par un événement d'attente.</p></div><div class="empty-panel"><i class="pi pi-check-circle"></i><p>Aucun goulot d'attente à cet instant. Source : V$SESSION (sessions non-idle)</p></div></article></div>
-        <div v-else-if="tab==='history'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Historique cumulé des événements</h3><p>% = part du temps d'attente total · Depuis le démarrage · 20 événements</p></div></div><p class="muted mb16">Résumé : Les 20 principaux événements (sur 58 distincts, 9 classes actives). L'événement dominant est "direct path write" (Disque (données), 31% du temps d'attente).</p><div class="table-wrap"><table class="data-table"><thead><tr><th>Événement</th><th>Classe</th><th>Total attentes</th><th>Temps total</th><th>Moy/evt</th><th>Impact</th></tr></thead><tbody>
-          <tr v-for="r in [['direct path write','Écriture directe - Opérations de tri ou chargement','Disque (données)','2 762','3s','1ms','31.04%'],['db file sequential read','Lecture d\'un seul bloc (accès par index)','Disque (données)','11 962','2s','<1ms','18.82%'],['resmgr:cpu quantum','','Planificateur','25','<1s','34ms','7.58%'],['enq: CR - block range reuse ckpt','','Autres','177','<1s','4ms','5.53%'],['enq: RO - fast object reuse','','Verrous app','57','<1s','11ms','5.35%'],['db file scattered read','Lecture de plusieurs blocs (full table scan)','Disque (données)','1 057','<1s','<1ms','4.82%'],['direct path sync','','Disque (données)','7','<1s','75ms','4.73%']]" :key="r[0]"><td><strong>{{r[0]}}</strong><div class="muted" v-if="r[1]">{{r[1]}}</div></td><td>{{r[2]}}</td><td>{{r[3]}}</td><td>{{r[4]}}</td><td>{{r[5]}}</td><td><span class="badge warn">{{r[6]}}</span></td></tr>
-        </tbody></table></div></article></div>
-        <div v-else-if="tab==='analysis'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Analyse des problèmes</h3></div><div class="alert ok"><i class="pi pi-check-circle"></i><div><strong>Aucune classe problématique</strong><p>Actions recommandées : Aucun problème d'attente détecté, aucune action nécessaire.</p></div></div><h4 class="sub-title">Actions recommandées</h4><div class="empty-panel small"><p>Aucune recommandation</p></div></article></div>
-        <div v-else class="tab-pane"><SupervisionHelpGuide domain="waits" title="Guide des Événements d'Attente Oracle" /></div></div>
+        <div v-else-if="tab==='history'" class="tab-pane">
+          <article class="content-card"><div class="card-head row"><div><h3>Top événements d'attente</h3><p>V$SYSTEM_EVENT · hors Idle</p></div></div>
+            <div v-if="!hasReal" class="muted">Aucune donnée collectée.</div>
+            <div v-else class="table-wrap"><table class="data-table"><thead><tr><th>Événement</th><th>Classe</th><th>Total waits</th><th>Temps total</th><th>Moyenne</th></tr></thead><tbody>
+              <tr v-for="r in topEvents" :key="r.event+r.wait_class"><td><strong>{{ r.event }}</strong></td><td>{{ r.wait_class }}</td><td>{{ r.total_waits.toLocaleString() }}</td><td>{{ fmtS(r.time_waited_s) }}</td><td>{{ r.avg_wait_ms.toFixed(2) }} ms</td></tr>
+            </tbody></table></div>
+          </article>
+        </div>
+        <div v-else class="tab-pane"><SupervisionHelpGuide domain="waits" title="Guide des Événements d'Attente Oracle" /></div>
+      </div>
     </section>
   </SupervisionDetailShell>
 </template>

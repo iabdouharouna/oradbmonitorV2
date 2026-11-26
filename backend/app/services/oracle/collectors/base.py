@@ -16,10 +16,24 @@ from typing import Any
 
 
 class CollectorDomain(str, Enum):
-    """Collection domains (MVP-safe, extensible)."""
+    """Collection domains (extensible)."""
 
     CONNECTIVITY = "connectivity"
-    # Future examples: instance, sessions, storage, waits, etc.
+    INSTANCE = "instance"
+    CAPACITY = "capacity"
+    SESSIONS = "sessions"
+    WAITS = "waits"
+    JOBS = "jobs"
+    LOCKS = "locks"
+    STORAGE = "storage"
+    BACKUP = "backup"
+    ALERTS = "alerts"
+    OBJECTS = "objects"
+    SECURITY = "security"
+    LICENSES = "licenses"
+    PERFORMANCE = "performance"
+    LOGGING = "logging"
+    RECOMMENDATIONS = "recommendations"
 
 
 @dataclass(frozen=True)
@@ -73,7 +87,12 @@ class CollectorResult:
 class OracleCollector(ABC):
     """Base interface for on-demand collectors."""
 
-    domain: CollectorDomain
+    domain: CollectorDomain | str
+
+    @property
+    def domain_name(self) -> str:
+        d = self.domain
+        return d.value if isinstance(d, Enum) else str(d)
 
     @abstractmethod
     def collect(self, context: CollectorContext) -> CollectorResult:

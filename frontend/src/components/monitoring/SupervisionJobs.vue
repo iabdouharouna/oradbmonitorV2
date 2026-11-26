@@ -1,259 +1,42 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
-type Tab='overview'|'timeline'|'analysis'|'all'|'help'
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, domainSnapshot, dbVersion, uptimeLabel } = d
+type Tab = 'overview'|'jobs'|'help'
 const tab = ref<Tab>('overview')
-const allFilter = ref('all')
-const allJobs = [
-  {
-    "name": "BSLN_MAINTAIN_STATS_JOB",
-    "owner": "SYS",
-    "type": "Oracle interne",
-    "cls": "DEFAULT_JOB_CLASS",
-    "state": "Planifié",
-    "next": "À la demande",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "CACHE_MAINT_JOB$$",
-    "owner": "SYS",
-    "type": "STORED_PROCEDURE",
-    "cls": "DEFAULT_JOB_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "CLEANUP_NON_EXIST_OBJ",
-    "owner": "SYS",
-    "type": "PLSQL_BLOCK",
-    "cls": "SCHED$_LOG_ON_ERRORS_CLASS",
-    "state": "Planifié",
-    "next": "À la demande",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "CLEANUP_ONLINE_IND_BUILD",
-    "owner": "SYS",
-    "type": "PLSQL_BLOCK",
-    "cls": "SCHED$_LOG_ON_ERRORS_CLASS",
-    "state": "Planifié",
-    "next": "À la demande",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "CLEANUP_ONLINE_PMO",
-    "owner": "SYS",
-    "type": "PLSQL_BLOCK",
-    "cls": "SCHED$_LOG_ON_ERRORS_CLASS",
-    "state": "Planifié",
-    "next": "À la demande",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "CLEANUP_TAB_IOT_PMO",
-    "owner": "SYS",
-    "type": "PLSQL_BLOCK",
-    "cls": "SCHED$_LOG_ON_ERRORS_CLASS",
-    "state": "Planifié",
-    "next": "À la demande",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "CLEANUP_TOBE_DROPPED_IDX",
-    "owner": "SYS",
-    "type": "PLSQL_BLOCK",
-    "cls": "SCHED$_LOG_ON_ERRORS_CLASS",
-    "state": "Planifié",
-    "next": "À la demande",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "CLEANUP_TRANSIENT_PKG",
-    "owner": "SYS",
-    "type": "PLSQL_BLOCK",
-    "cls": "SCHED$_LOG_ON_ERRORS_CLASS",
-    "state": "Planifié",
-    "next": "À la demande",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "CLEANUP_TRANSIENT_TYPE",
-    "owner": "SYS",
-    "type": "PLSQL_BLOCK",
-    "cls": "SCHED$_LOG_ON_ERRORS_CLASS",
-    "state": "Planifié",
-    "next": "À la demande",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "FILE_WATCHER",
-    "owner": "SYS",
-    "type": "Oracle interne",
-    "cls": "SCHED$_LOG_ON_ERRORS_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "HM_CREATE_OFFLINE_DICTIONARY",
-    "owner": "SYS",
-    "type": "STORED_PROCEDURE",
-    "cls": "DEFAULT_JOB_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "LOAD_OPATCH_INVENTORY",
-    "owner": "SYS",
-    "type": "PLSQL_BLOCK",
-    "cls": "DEFAULT_JOB_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "OBJNUM_REUSE_MAINTAIN_JOB$$",
-    "owner": "SYS",
-    "type": "STORED_PROCEDURE",
-    "cls": "DEFAULT_JOB_CLASS",
-    "state": "Planifié",
-    "next": "Planification interne",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "ORA$_ATSK_ADVPURGE",
-    "owner": "SYS",
-    "type": "STORED_PROCEDURE",
-    "cls": "ORA$AUTOTASK_JOB_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "ORA$_ATSK_AUTOSTS",
-    "owner": "SYS",
-    "type": "STORED_PROCEDURE",
-    "cls": "ORA$AUTOTASK_JOB_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "ORA$_ATSK_EVTPRG",
-    "owner": "SYS",
-    "type": "STORED_PROCEDURE",
-    "cls": "ORA$AUTOTASK_JOB_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "ORA$_ATSK_IVFIBGGENT",
-    "owner": "SYS",
-    "type": "STORED_PROCEDURE",
-    "cls": "ORA$AUTOTASK_JOB_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "ORA$_ATSK_IVFIBGSCHT",
-    "owner": "SYS",
-    "type": "STORED_PROCEDURE",
-    "cls": "ORA$AUTOTASK_JOB_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "ORA$_ATSK_SMPURGE",
-    "owner": "SYS",
-    "type": "STORED_PROCEDURE",
-    "cls": "ORA$AUTOTASK_JOB_CLASS",
-    "state": "Désactivé",
-    "next": "Désactivé",
-    "dur": "-",
-    "fail": 0
-  },
-  {
-    "name": "ORA$AUTOTASK_CLEAN",
-    "owner": "SYS",
-    "type": "Oracle interne",
-    "cls": "ORA$AUTOTASK_JOB_CLASS",
-    "state": "Planifié",
-    "next": "Planification interne",
-    "dur": "-",
-    "fail": 0
-  }
-]
+const snap = computed(() => domainSnapshot('jobs'))
+const hasReal = computed(() => snap.value?.status === 'success')
+const payload = computed(() => (snap.value?.payload as any) || {})
+const summary = computed(() => payload.value.summary || {})
+const jobs = computed(() => (payload.value.jobs as any[] || []))
 </script>
 <template>
-  <SupervisionDetailShell active-id="jobs" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Jobs Oracle planifiés</h2><p class="intro-sub">Gestion et supervision des tâches automatisées</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Score des Jobs</div><div class="sb-value">100%</div></div></div></section>
+  <SupervisionDetailShell active-id="jobs" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','jobs'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
+    <section class="page-intro panel"><div><h2 class="intro-title">Jobs Oracle Scheduler</h2><p class="intro-sub">Suivi des jobs DBA_SCHEDULER_JOBS</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Jobs en échec</div><div class="sb-value" :class="(summary.broken_jobs||0)+(summary.failed_jobs||0)>0?'bad':'ok'">{{ hasReal ? (Number(summary.broken_jobs||0)+Number(summary.failed_jobs||0)) : '—' }}</div></div></div></section>
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données jobs non collectées</strong><p>{{ snap?.error ? String((snap.error as any).message || snap.error) : 'Lancez une actualisation.' }}</p></div></div>
     <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Jobs applicatifs</div><span class="kpi-tag info">0</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box slate"><i class="pi pi-briefcase"></i></div></div><div class="kpi-sub">Source : DBA_SCHEDULER_JOBS (hors système) — + 24 jobs système (onglet Avancé)</div></article>
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Actifs</div><span class="kpi-tag info">Info</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box slate"><i class="pi pi-play"></i></div></div><div class="kpi-sub">Aucun job applicatif</div></article>
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">En échec</div><span class="kpi-tag info">Info</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box slate"><i class="pi pi-times-circle"></i></div></div><div class="kpi-sub">Aucun échec actuellement</div></article>
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Taux succès</div><span class="kpi-tag info">Info</span></div><div class="kpi-main-row"><div class="kpi-value sm">N/A</div><div class="kpi-icon-box slate"><i class="pi pi-chart-line"></i></div></div><div class="kpi-sub">Aucune exécution sur 7 jours</div></article>
+      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Total jobs</div><span class="kpi-tag info">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? summary.total_jobs : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-calendar"></i></div></div><div class="kpi-sub">hors owners système</div></article>
+      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Activés</div><span class="kpi-tag good">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? summary.enabled_jobs : '—' }}</div><div class="kpi-icon-box green"><i class="pi pi-check-circle"></i></div></div><div class="kpi-sub">enabled=TRUE</div></article>
+      <article class="kpi-card" :class="(summary.broken_jobs||0)>0?'tone-red':'tone-green'"><div class="kpi-top"><div class="kpi-label">Broken</div><span class="kpi-tag" :class="(summary.broken_jobs||0)>0?'danger':'good'">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? summary.broken_jobs : '—' }}</div><div class="kpi-icon-box" :class="(summary.broken_jobs||0)>0?'red':'green'"><i class="pi pi-exclamation-triangle"></i></div></div><div class="kpi-sub">état BROKEN</div></article>
+      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">En cours</div><span class="kpi-tag info">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? summary.running_jobs : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-play"></i></div></div><div class="kpi-sub">état RUNNING</div></article>
     </div></section>
-    <div class="info-strip panel"><i class="pi pi-info-circle"></i><span>Cet écran affiche uniquement les jobs applicatifs. 24 jobs système détectés → <button class="link-inline" @click="tab='all'">Onglet Avancé</button></span></div>
     <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'timeline',l:'Chronologie',i:'pi-history'},{id:'analysis',l:'Analyse',i:'pi-chart-bar'},{id:'all',l:'Avancé',i:'pi-list'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
+      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'jobs',l:'Jobs',i:'pi-list'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
       <div class="tab-content">
-        <div v-if="tab==='overview'" class="tab-pane">
-          <article class="content-card"><div class="empty-big"><i class="pi pi-calendar"></i><h3>Aucun job applicatif configuré</h3><p>Cette base ne contient aucun job planifié hors système (SYS/SYSTEM). Les jobs système sont visibles dans l'onglet Avancé.</p></div>
-            <h4 class="sub-title">Tous les jobs <span class="count-pill">0 jobs</span></h4>
-            <div class="empty-panel"><p><strong>Aucun job configuré</strong><br/>Aucun job planifié n'a été trouvé (hors comptes système)</p></div>
-            <div class="alert info mt16"><i class="pi pi-info-circle"></i><div><strong>Information</strong><p>Consultez l'onglet <button class="link-inline" @click="tab='all'">Avancé</button> pour voir les jobs système. 24 jobs système détectés dans cette base.</p></div></div>
-            <div class="tip-box"><strong>Astuce :</strong> Les jobs Oracle automatisent les tâches critiques (sauvegardes, statistiques, purges). Un job SCHEDULED est planifié, RUNNING est en cours d'exécution, BROKEN a été désactivé par Oracle après échecs répétés — il ne redémarrera jamais seul.</div>
-            <div class="muted mt12">Source : DBA_SCHEDULER_JOBS + DBA_SCHEDULER_JOB_RUN_DETAILS — Jobs applicatifs (hors comptes système)</div>
-          </article>
-        </div>
-        <div v-else-if="tab==='timeline'" class="tab-pane">
-          <article class="content-card"><div class="card-head"><h3>Chronologie</h3><p>Exécutions récentes des jobs</p></div><div class="empty-panel"><i class="pi pi-history"></i><p>Aucun job configuré dans cette base de données.</p></div></article>
-        </div>
-        <div v-else-if="tab==='analysis'" class="tab-pane">
-          <article class="content-card"><div class="card-head"><h3>Classement par durée d'exécution</h3><p>Top 10 des jobs les plus longs — durée moyenne sur 7 jours (source : DBA_SCHEDULER_JOB_RUN_DETAILS)</p></div><div class="empty-panel"><p>Aucune durée d'exécution enregistrée sur les 7 derniers jours</p></div></article>
-          <article class="content-card mt16"><div class="card-head"><h3>Échecs par job</h3><p>Historique des 7 derniers jours</p></div><div class="alert ok"><i class="pi pi-check-circle"></i><div><strong>Aucun échec détecté sur les 7 derniers jours</strong></div></div></article>
-          <article class="content-card mt16"><div class="card-head"><h3>Jobs à surveiller</h3><p>État courant — échecs, retards, BROKEN</p></div><div class="empty-panel"><p>Aucun job problématique</p></div></article>
-          <article class="content-card mt16"><div class="card-head"><h3>Distribution horaire des exécutions</h3><p>Nombre d'exécutions par tranche horaire sur 7 jours</p></div><div class="empty-panel"><p>Aucun historique disponible</p></div></article>
-          <article class="content-card mt16"><div class="card-head"><h3>Recommandations</h3></div><div class="alert ok"><i class="pi pi-check-circle"></i><div><strong>Aucun job applicatif</strong><p>Cette base ne contient aucun job planifié à superviser</p></div></div></article>
-        </div>
-        <div v-else-if="tab==='all'" class="tab-pane">
-          <article class="content-card"><div class="card-head row"><div><h3>Vue exhaustive — Tous les jobs Oracle</h3><p>Système + applicatifs. Source : DBA_SCHEDULER_JOBS, V$PARAMETER.</p></div><div class="muted">Capacité 0 / 4</div></div>
-            <div class="sum-strip"><span><strong>24 jobs</strong> : 0 applicatifs · 24 système</span><span>12 actifs · 12 désactivés</span></div>
-            <div class="filters"><button v-for="f in [['all','Tous'],['active','Actifs'],['disabled','Désactivés'],['failed','Avec échecs']]" :key="f[0]" type="button" :class="['filter-btn',{active:allFilter===f[0]}]" @click="allFilter=f[0]">{{f[1]}}</button></div>
-            <div class="table-wrap"><table class="data-table"><thead><tr><th>Nom du job</th><th>Propriétaire</th><th>Type</th><th>Classe</th><th>État</th><th>Prochaine exécution</th><th>Durée moy.</th><th>Échecs</th></tr></thead><tbody>
-              <tr v-for="j in allJobs.filter(j=>allFilter==='all' || (allFilter==='disabled'&&j.state==='Désactivé') || (allFilter==='active'&&j.state!=='Désactivé') || (allFilter==='failed'&&j.fail>0))" :key="j.name"><td><strong>{{j.name}}</strong></td><td>{{j.owner}}</td><td>{{j.type}}</td><td>{{j.cls}}</td><td><span class="badge" :class="j.state==='Désactivé'?'warn':'info'">{{j.state}}</span></td><td>{{j.next}}</td><td>{{j.dur}}</td><td>{{j.fail}}</td></tr>
-            </tbody></table></div>
-            <div class="muted mt12">Affichage 1-{{Math.min(allJobs.length,24)}} sur {{allJobs.length}} jobs</div>
-          </article>
-        </div>
+        <div v-if="tab==='overview'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Résumé</h3><p>Dernière collecte: {{ fmtRelative(snap?.collected_at as string) }}</p></div>
+          <div v-if="hasReal" class="kv-grid two"><div class="kv"><span>Total</span><strong>{{summary.total_jobs}}</strong></div><div class="kv"><span>Enabled</span><strong>{{summary.enabled_jobs}}</strong></div><div class="kv"><span>Running</span><strong>{{summary.running_jobs}}</strong></div><div class="kv"><span>Broken</span><strong>{{summary.broken_jobs}}</strong></div><div class="kv"><span>Failed</span><strong>{{summary.failed_jobs}}</strong></div></div>
+          <div v-else class="muted">Aucune donnée collectée.</div>
+        </article></div>
+        <div v-else-if="tab==='jobs'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Jobs scheduler</h3><p>{{ jobs.length }} job(s)</p></div></div>
+          <div v-if="!hasReal" class="muted">Aucune donnée collectée.</div>
+          <div v-else class="table-wrap"><table class="data-table"><thead><tr><th>Owner</th><th>Job</th><th>Type</th><th>Enabled</th><th>State</th><th>Last start</th><th>Next run</th><th>Failures</th></tr></thead><tbody>
+            <tr v-for="j in jobs" :key="j.owner+j.job_name"><td>{{j.owner}}</td><td><strong>{{j.job_name}}</strong></td><td>{{j.job_type}}</td><td>{{j.enabled}}</td><td><span class="badge" :class="['BROKEN','FAILED'].includes(j.state)?'danger':'good'">{{j.state}}</span></td><td>{{j.last_start_date||'—'}}</td><td>{{j.next_run_date||'—'}}</td><td>{{j.failure_count}}</td></tr>
+          </tbody></table></div>
+        </article></div>
         <div v-else class="tab-pane"><SupervisionHelpGuide domain="jobs" title="Guide des Jobs Oracle" /></div>
       </div>
     </section>

@@ -18,6 +18,7 @@ from typing import Any
 from app.db.duckdb import DatabaseManager, transaction
 from app.repositories.monitoring_repository import MonitoringRepository
 from app.repositories.targets_repository import TargetsRepository
+from app.services.monitoring.parity import build_overview_state, build_performance_state
 from app.services.oracle.collectors.base import CollectorContext
 from app.services.oracle.collectors.registry import CollectorRegistry, default_collector_registry
 from app.services.security.fernet_crypto import CredentialEncryptionError, FernetCryptoService
@@ -128,7 +129,6 @@ class MonitoringService:
 
         collectors = self._registry.resolve(domains)
         if not collectors:
-            # No matching collectors: persist a placeholder snapshot for traceability.
             snap = self._persist_snapshot(
                 target_id=target_id,
                 domain=(domains[0] if domains else "unknown"),
@@ -154,15 +154,9 @@ class MonitoringService:
         errors: list[dict[str, str]] = []
         overall = "success"
 
-        # If credentials cannot be decrypted, surface a sanitized domain failure but keep isolation.
-        decrypt_error = target.get("_collection_decrypt_error")
-
         for collector in collectors:
+            domain_name = collector.domain.value if hasattr(collector.domain, "value") else str(collector.domain)
             try:
-                if decrypt_error and context.password is None:
-                    # Let collector produce a consistent result (connectivity requires password),
-                    # but ensure no secrets are involved.
-                    pass
                 result = collector.collect(context)
                 payload = result.to_snapshot_payload()
                 snap = self._persist_snapshot(
@@ -198,9 +192,9 @@ class MonitoringService:
                             "domain": result.domain,
                         })
             except Exception:
-                logger.exception("Collector execution failed (target_id=%s, domain=%s)", target_id, collector.domain.value)
+                logger.exception("Collector execution failed (target_id=%s, domain=%s)", target_id, domain_name)
                 failure_payload = {
-                    "domain": collector.domain.value,
+                    "domain": domain_name,
                     "status": "failed",
                     "collected_at": _utc_now().isoformat(),
                     "summary": "Erreur lors de l'exécution du collecteur.",
@@ -209,7 +203,7 @@ class MonitoringService:
                 }
                 snap = self._persist_snapshot(
                     target_id=target_id,
-                    domain=collector.domain.value,
+                    domain=domain_name,
                     status="failed",
                     collected_at=_utc_now(),
                     payload=failure_payload,
@@ -217,7 +211,7 @@ class MonitoringService:
                     notes="Collector execution failure",
                 )
                 results.append({
-                    "domain": collector.domain.value,
+                    "domain": domain_name,
                     "status": "failed",
                     "collected_at": failure_payload["collected_at"],
                     "duration_ms": None,
@@ -226,7 +220,7 @@ class MonitoringService:
                     "payload": {},
                     "error": failure_payload["error"],
                 })
-                errors.append({"code": "collector_execution_failed", "message": "Erreur lors de l'exécution du collecteur.", "domain": collector.domain.value})
+                errors.append({"code": "collector_execution_failed", "message": "Erreur lors de l'exécution du collecteur.", "domain": domain_name})
                 overall = "partial" if overall == "success" else overall
 
         if results and all(r.get("status") == "failed" for r in results):
@@ -237,7 +231,7 @@ class MonitoringService:
             "target_name": target.get("name"),
             "status": overall,
             "collected_at": _utc_now().isoformat(),
-            "domains": [c.domain.value for c in collectors],
+            "domains": [c.domain.value if hasattr(c.domain, "value") else str(c.domain) for c in collectors],
             "results": results,
             "errors": errors,
         }
@@ -339,7 +333,6 @@ class MonitoringService:
             if reachable is None and isinstance(nested, dict):
                 reachable = nested.get("reachable")
 
-        # Derive placeholder-aware supervision summary for MVP UI contracts.
         supervision_status = target_safe.get("status") or "unknown"
         if latest_state:
             if latest_state.get("status") == "success":
@@ -351,6 +344,25 @@ class MonitoringService:
         elif target_safe.get("last_test_status") == "failed":
             supervision_status = "error"
 
+        # Aggregate latest snapshot per domain for UI consumption.
+        latest_by_domain: dict[str, Any] = {}
+        with self._db_manager.cursor() as cursor:
+            mon_repo = MonitoringRepository(cursor)
+            for row in mon_repo.list_by_target(target_id, limit=100):
+                st = self._snapshot_to_result(row)
+                if not st:
+                    continue
+                dom = str(st.get("domain") or "")
+                if dom and dom not in latest_by_domain:
+                    latest_by_domain[dom] = st
+
+        overview = build_overview_state(
+            latest_by_domain,
+            target_safe,
+            now=_utc_now(),
+        )
+        performance = build_performance_state(latest_by_domain, now=_utc_now())
+        global_health = overview.get("global_health") or {}
         return {
             "target_id": target_id,
             "target": target_safe,
@@ -358,12 +370,15 @@ class MonitoringService:
             "collecte_status": "manual_only" if latest_state else "not_configured",
             "last_collected_at": (latest_state or {}).get("collected_at"),
             "last_checked_at": target_safe.get("last_tested_at") or (latest_state or {}).get("collected_at"),
-            "score": None,
-            "score_label": "—",
+            "score": global_health.get("global_score"),
+            "score_label": str(global_health.get("status") or "—"),
             "latest_snapshot": latest_state,
+            "latest_by_domain": latest_by_domain,
+            "overview": overview,
+            "performance": performance,
             "reachable": reachable,
             "status_source": "on_demand_snapshot" if latest_state else ("connection_test" if target_safe.get("last_tested_at") else "inventory"),
-            "freshness_note": "Métriques et collecte automatique reportées (MVP). Collecte disponible à la demande (placeholder/connectivité).",
+            "freshness_note": "Collecte à la demande disponible. Métriques/scheduler automatique encore partiels selon domaines.",
         }
 
     def list_latest_states(self, target_ids: list[str] | None = None) -> list[dict[str, Any]]:

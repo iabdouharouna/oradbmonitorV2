@@ -29,34 +29,84 @@ const helpItems = [
   { title: "Les points d'attention", text: "listent ce qui mérite surveillance — il ne s'agit pas systématiquement d'urgences." },
   { title: 'Une action « Immédiate »', text: "peut concerner une configuration Oracle critique (ex: sauvegarde DR, autobackup controlfile) à corriger rapidement, sans nécessairement bloquer le fonctionnement actuel de la base." },
   { title: 'Le domaine Recommandations', text: "centralise le plan d'action complet — actions immédiates, prioritaires, avec effort estimé et impact attendu." },
-  { title: "L'accès rapide aux 14 domaines", text: "permet d'explorer chaque thème — cliquez sur une carte pour ouvrir la vue dédiée." }
+  { title: "L'accès rapide aux domaines", text: "permet d'explorer chaque thème — cliquez sur une carte pour ouvrir la vue dédiée." }
 ]
+
+const overview = computed(() => latest.value?.overview ?? null)
+const globalHealth = computed(() => overview.value?.global_health ?? null)
+const executive = computed(() => overview.value?.executive ?? null)
+
+const domainCards = computed(() => overview.value?.domain_cards ?? [])
+const scoreDomains = computed(() => overview.value?.score_domains ?? [])
+const scoreInfoDomains = computed(() => overview.value?.score_info_domains ?? [])
+
+const overviewTablespaces = computed(() => overview.value?.tablespaces ?? [])
+const topTablespaces = computed(() => [...overviewTablespaces.value].sort((a,b)=>Number(b.used_pct||0)-Number(a.used_pct||0)).slice(0,2))
+const overviewSessions = computed(() => overview.value?.sessions ?? null)
+const overviewAlerts = computed(() => overview.value?.alerts ?? null)
+const exampleRows = computed(() => scoreDomains.value.slice(0,3).map((d) => ({
+  name: d.name,
+  score: d.score,
+  weight: d.weight,
+  contribution: Number(d.score ?? 0) * Number(d.weight ?? 0)
+})))
+const exampleTotal = computed(() => exampleRows.value.reduce((sum, r) => sum + r.contribution, 0))
+const exampleWeights = computed(() => exampleRows.value.reduce((sum, r) => sum + Number(r.weight ?? 0), 0))
 
 const scoreSummary = computed(() => {
-  const critical = domainCards.filter((d) => d.dot === 'bad')
-  const good = domainCards.filter((d) => d.dot === 'good' && d.score)
-  const excellent = good.filter((d) => Number.parseInt(d.score || '0', 10) >= 90)
-  return { critical, goodCount: good.length, excellentCount: excellent.length }
+  const domains = scoreDomains.value
+  const critical = domains.filter((d) => d.tone === 'bad' || d.tone === 'crit')
+  const warn = domains.filter((d) => d.tone === 'warn')
+  const good = domains.filter((d) => d.tone === 'good' || d.tone === 'excellent')
+  const excellent = good.filter((d) => Number(d.score ?? 0) >= 80)
+  const goodCount = good.length
+  const excellentCount = excellent.length
+  return {
+    critical, warn, good, excellent,
+    criticalCount: critical.length,
+    warnCount: warn.length,
+    goodCount,
+    excellentCount,
+    goodOnlyCount: goodCount - excellentCount
+  }
 })
 
-const scoreDomains = [
-  { name: 'Capacité', weight: 20, score: 99, tint: 'blue', icon: 'pi-database' },
-  { name: 'Sauvegardes', weight: 20, score: 36, tint: 'purple', icon: 'pi-save' },
-  { name: 'Performance', weight: 15, score: 82, tint: 'green', icon: 'pi-chart-line' },
-  { name: 'Alertes', weight: 10, score: 97, tint: 'orange', icon: 'pi-exclamation-triangle' },
-  { name: 'Sécurité', weight: 10, score: 65, tint: 'red', icon: 'pi-shield' },
-  { name: 'Journalisation', weight: 10, score: 75, tint: 'yellow', icon: 'pi-file-edit' },
-  { name: 'Objets', weight: 8, score: 85, tint: 'violet', icon: 'pi-box' },
-  { name: 'Verrous', weight: 5, score: 100, tint: 'pink', icon: 'pi-lock' },
-  { name: 'Jobs', weight: 3, score: 100, tint: 'indigo', icon: 'pi-calendar-clock' },
-  { name: 'Attentes', weight: 3, score: 100, tint: 'cyan', icon: 'pi-clock' },
-  { name: 'Fichiers', weight: 3, score: 85, tint: 'teal', icon: 'pi-folder-open' },
-  { name: 'Processus', weight: 1, score: 100, tint: 'slate', icon: 'pi-server' }
-]
+const statusLabels: Record<string, string> = {
+  warning: 'Attention', critical: 'Critique', good: 'Bon', excellent: 'Excellent', unknown: 'Indéterminé'
+}
+const scoreValue = computed(() => globalHealth.value?.global_score ?? '—')
+const scoreStatus = computed(() => executive.value?.posture || statusLabels[String(globalHealth.value?.status ?? '')] || 'Indéterminé')
+const scoreBarWidth = computed(() => `${Number(globalHealth.value?.global_score ?? 0)}%`)
+const scoreChip = computed(() => scoreSummary.value.criticalCount
+  ? `${scoreSummary.value.criticalCount} domaine(s) critique(s)`
+  : 'Aucun domaine critique')
+const criticalDomains = computed(() => scoreSummary.value.critical.map((d) => String(d.name ?? '')).filter(Boolean).join(', ') || '—')
+const verdictDomains = computed(() => {
+  const reasons = globalHealth.value?.verdict_bound_reasons
+  if (!Array.isArray(reasons) || !reasons.length) return '—'
+  return reasons.map((r: Record<string, any>) => reasonName(r)).filter(Boolean).join(', ') || '—'
+})
+const verdictLabel = computed(() => globalHealth.value?.verdict_bounded ? `Verdict borné à ${scoreStatus.value}` : 'Verdict non borné')
+const performanceLabel = computed(() => {
+  const p = executive.value?.performance
+  if (!p || p.score == null) return String(p?.label ?? '—')
+  return `${p.score}% — ${p.label ?? ''}`.trim()
+})
+const attentionPoints = computed(() => executive.value?.attention_points ?? [])
+const recommendedActions = computed(() => executive.value?.recommended_actions ?? [])
 
-const scoreInfoDomains = [
-  { name: 'Licences', score: 42, note: 'Exposition informative', icon: 'pi-verified' }
-]
+function reasonName(reason: Record<string, any>) {
+  const view = String(reason?.view ?? '')
+  return domainCards.value.find((c) => c.view === view)?.name ?? view
+}
+function scorePercent(score: unknown) { return score == null ? '—' : `${score}%` }
+function barWidth(score: unknown) { return `${Number(score ?? 0)}%` }
+function toneTintClass(tone?: string) {
+  if (tone === 'bad' || tone === 'crit') return 'tint-red'
+  if (tone === 'warn') return 'tint-yellow'
+  if (tone === 'good' || tone === 'excellent') return 'tint-green'
+  return 'tint-info'
+}
 
 const scoreScale = [
   { range: '80-100%', label: 'Excellent', desc: 'Système en excellent état', tone: 'excellent', icon: 'pi-check-circle' },
@@ -78,27 +128,10 @@ function openScoreDialog() {
 
 function goNav(item: { route?: string }) { if (item.route) router.push({ name: item.route, params: { targetId } }) }
 
-const domainCards = [
-  { name: 'Performance', score: '83%', dot: 'good', desc: 'Mémoire et requêtes efficaces', icon: 'pi-chart-line' },
-  { name: 'Capacité', score: '99%', dot: 'good', desc: '2 tablespaces à surveiller', icon: 'pi-database' },
-  { name: 'Sauvegardes', score: '36%', dot: 'bad', desc: 'Sauvegarde des archive logs manquante — RPO compromis', icon: 'pi-shield' },
-  { name: 'Sécurité', score: '65%', dot: 'warn', desc: 'Quelques contrôles à vérifier', icon: 'pi-shield' },
-  { name: 'Journalisation', score: '75%', dot: 'warn', desc: 'Configuration à vérifier', icon: 'pi-file' },
-  { name: 'Alertes', score: '97%', dot: 'good', desc: '6 alertes sur 24h', icon: 'pi-exclamation-triangle' },
-  { name: 'Objets', score: '85%', dot: 'good', desc: "Inventaire d'objets sain", icon: 'pi-box' },
-  { name: 'Verrous', score: '100%', dot: 'good', desc: 'Aucun verrou bloquant', icon: 'pi-lock' },
-  { name: 'Jobs', score: '100%', dot: 'good', desc: 'Aucun job en échec', icon: 'pi-calendar' },
-  { name: 'Attentes', score: '100%', dot: 'good', desc: 'Attentes Oracle sous contrôle', icon: 'pi-clock' },
-  { name: 'Fichiers', score: '85%', dot: 'good', desc: 'Fichiers Oracle sains', icon: 'pi-folder-open' },
-  { name: 'Processus', score: '100%', dot: 'good', desc: 'Processus Oracle stables', icon: 'pi-server' },
-  { name: 'Recommandations', score: '', dot: 'warn', desc: "Plan d'action — 19 items, 6 à planifier", icon: 'pi-chart-line' },
-  { name: 'Licences', score: '', dot: 'orange', desc: "Vue d'exposition licence disponible", icon: 'pi-percentage' }
-]
-
 const lastCheck = computed(() => latest.value?.last_checked_at ?? target.value?.last_tested_at ?? null)
 function fmtRelative(v?: string | null) {
-  if (!v) return 'il y a quelques instants'
-  const d = new Date(v); if (Number.isNaN(d.getTime())) return v
+  if (!v) return '—'
+  const d = new Date(v); if (Number.isNaN(d.getTime())) return String(v)
   const sec = Math.max(1, Math.floor((Date.now() - d.getTime()) / 1000))
   if (sec < 60) return `il y a ${sec}s`
   const min = Math.floor(sec / 60); if (min < 60) return `il y a ${min} min`
@@ -106,10 +139,36 @@ function fmtRelative(v?: string | null) {
   return d.toLocaleString()
 }
 const envLabel = computed(() => {
-  const e = String(target.value?.environment || 'test').toLowerCase()
-  return e === 'prod' || e === 'production' ? 'PROD' : e === 'dev' || e === 'development' ? 'DEV' : 'Test'
+  const e = String(target.value?.environment ?? '').trim().toLowerCase()
+  if (!e) return 'Inconnu'
+  return e === 'prod' || e === 'production' ? 'PROD' : e === 'dev' || e === 'development' ? 'DEV' : 'Inconnu'
 })
 
+function domainPayload<T = Record<string, any>>(domain: string): T | null {
+  const map = latest.value?.latest_by_domain as Record<string, any> | null | undefined
+  const snap = map?.[domain]
+  const p = snap?.payload
+  return p && typeof p === 'object' ? (p as T) : null
+}
+const instanceInfo = computed(() =>
+  (overview.value?.instance as Record<string, any> | undefined)
+  ?? (domainPayload<Record<string, any>>('instance')?.instance as Record<string, any> | undefined)
+  ?? null
+)
+const dbVersion = computed(() => String(instanceInfo.value?.version_full || instanceInfo.value?.version || '—'))
+const uptimeLabel = computed(() => {
+  const info = instanceInfo.value
+  if (info?.uptime_str) return String(info.uptime_str)
+  const startup = info?.startup_time
+  if (!startup) return '—'
+  const d = new Date(String(startup)); if (Number.isNaN(d.getTime())) return '—'
+  const sec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000))
+  const days = Math.floor(sec / 86400), hours = Math.floor((sec % 86400) / 3600), mins = Math.floor((sec % 3600) / 60)
+  if (days > 0) return `${days}j ${hours}h ${mins}min`
+  if (hours > 0) return `${hours}h ${mins}min`
+  return `${mins}min`
+})
+const ALL_COLLECTION_DOMAINS = ['connectivity','instance','capacity','sessions','waits','jobs','locks','storage','backup','alerts','objects','security','licenses','performance','logging','recommendations']
 async function load() {
   ui.setLoading(t('supervision.loading'))
   try {
@@ -117,12 +176,33 @@ async function load() {
     target.value = tgt; latest.value = st; ui.setSuccess()
   } catch (e) { ui.setError(e instanceof Error ? e.message : t('common.error')) }
 }
+async function loadWithCollect() {
+  ui.setLoading(t('supervision.loading'))
+  try {
+    await collectTargetMonitoring(targetId, { domains: ALL_COLLECTION_DOMAINS, timeout_seconds: 20 }).catch(() => {})
+    const [tgt, st] = await Promise.all([getTarget(targetId), getLatestTargetState(targetId).catch(() => null)])
+    target.value = tgt; latest.value = st; ui.setSuccess()
+  } catch (e) { ui.setError(e instanceof Error ? e.message : t('common.error')) }
+}
 async function refresh() {
   refreshing.value = true
-  try { await collectTargetMonitoring(targetId, { domains: ['connectivity'], timeout_seconds: 15 }).catch(() => {}); await load() }
+  try {
+    await collectTargetMonitoring(targetId, { domains: ALL_COLLECTION_DOMAINS, timeout_seconds: 20 }).catch(() => {})
+    await load()
+  }
   finally { refreshing.value = false }
 }
-onMounted(() => { void load() })
+onMounted(() => {
+  if (route.query?.collected === '1') {
+    void load().finally(() => {
+      const q = { ...route.query }
+      delete (q as Record<string, unknown>).collected
+      void router.replace({ query: q })?.catch?.(() => {})
+    })
+    return
+  }
+  void router.replace({ name: 'supervision-collect', params: { targetId }, query: { next: String(route.name || 'supervision-overview') } })
+})
 </script>
 
 <template>
@@ -161,36 +241,37 @@ onMounted(() => { void load() })
             <div class="db-top-center">
               <div class="score-hover-wrap" @mouseenter="scoreHover = true" @mouseleave="scoreHover = false">
                 <button type="button" class="score-block score-block-btn" aria-haspopup="dialog" :aria-expanded="scoreDialogVisible" aria-describedby="score-hover-card" aria-label="Voir le détail du score de santé" @click="openScoreDialog" @focus="scoreHover = true" @blur="scoreHover = false">
-                  <div class="score-value">78%</div>
+                  <div class="score-value">{{ scoreValue }}<template v-if="scoreValue !== '—'">%</template></div>
                   <div class="score-sub">
                     <div class="score-title">Score de Santé</div>
-                    <div class="score-bar"><div class="score-bar-fill"></div></div>
-                    <div class="score-chip">1 domaine critique : Sauvegardes</div>
+                    <div class="score-bar"><div class="score-bar-fill" :style="{ width: scoreBarWidth }"></div></div>
+                    <div class="score-chip">{{ scoreChip }}</div>
                   </div>
                 </button>
 
                 <div v-show="scoreHover" id="score-hover-card" class="score-hover-card" role="tooltip">
-                  <div class="hover-top">
-                    <div>
-                      <div class="hover-score-row"><span class="hover-score">78%</span><i class="pi pi-exclamation-triangle hover-score-icon"></i></div>
-                      <p class="hover-label">Score de Santé Global</p>
+                    <div class="hover-top">
+                      <div>
+                        <div class="hover-score-row"><span class="hover-score">{{ scoreValue }}<template v-if="scoreValue !== '—'">%</template></span><i class="pi pi-exclamation-triangle hover-score-icon"></i></div>
+                        <p class="hover-label">Score de Santé Global</p>
+                      </div>
+                      <span class="hover-status">{{ scoreStatus }}</span>
                     </div>
-                    <span class="hover-status">Attention</span>
-                  </div>
-                  <p class="hover-desc">Ce score évalue l'état global de votre base Oracle selon 12 indicateurs pondérés par criticité.</p>
-                  <div class="hover-verdict">
-                    <p class="hover-verdict-title">Verdict borné à Attention. Domaine(s) : Sauvegardes</p>
-                    <p class="hover-verdict-text">Le score chiffré reste la mesure exacte. Le verdict global est limité à Attention tant qu'un domaine essentiel reste critique ou plafonné.</p>
-                  </div>
-                  <div class="hover-repart">
-                    <p class="hover-repart-title">Répartition</p>
-                    <div class="hover-repart-row"><span class="left"><i class="pi pi-times-circle crit"></i><span>Domaines critiques <span class="muted">— Sauvegardes</span></span></span><span class="val crit">1</span></div>
-                    <div class="hover-repart-row"><span class="left"><i class="pi pi-exclamation-circle warn"></i><span>Domaines bons</span></span><span class="val warn">2</span></div>
-                    <div class="hover-repart-row"><span class="left"><i class="pi pi-check-circle good"></i><span>Domaines excellents</span></span><span class="val good">9</span></div>
-                  </div>
-                  <div class="hover-sep"></div>
-                  <button type="button" class="hover-calc-btn" @click="scoreDialogVisible = true; scoreTab = 'calculation'; scoreHover = false"><i class="pi pi-info-circle"></i><span>Comment est-il calculé ?</span></button>
-                  <p class="hover-foot">Score calculé à chaque actualisation basé sur les métriques système Oracle</p>
+                    <p class="hover-desc">Ce score évalue l'état global de votre base Oracle selon {{ globalHealth?.valid_views_count ?? 0 }} indicateurs pondérés par criticité.</p>
+                    <div class="hover-verdict">
+                      <p class="hover-verdict-title">{{ verdictLabel }}<template v-if="globalHealth?.verdict_bounded">. Domaine(s) : {{ verdictDomains }}</template></p>
+                      <p class="hover-verdict-text">Le score chiffré reste la mesure exacte. Le verdict global est limité à {{ scoreStatus }} tant qu'un domaine essentiel reste critique ou plafonné.</p>
+                    </div>
+                    <div class="hover-repart">
+                      <p class="hover-repart-title">Répartition</p>
+                      <div class="hover-repart-row"><span class="left"><i class="pi pi-times-circle crit"></i><span>Domaines critiques (&lt;40) <span v-if="scoreSummary.criticalCount" class="muted">— {{ criticalDomains }}</span></span></span><span class="val crit">{{ scoreSummary.criticalCount }}</span></div>
+                      <div class="hover-repart-row"><span class="left"><i class="pi pi-exclamation-circle warn"></i><span>Domaines en attention (40-59)</span></span><span class="val warn">{{ scoreSummary.warnCount }}</span></div>
+                      <div class="hover-repart-row"><span class="left"><i class="pi pi-check-circle good"></i><span>Domaines bons (60-79)</span></span><span class="val good">{{ scoreSummary.goodOnlyCount }}</span></div>
+                      <div class="hover-repart-row"><span class="left"><i class="pi pi-check-circle good"></i><span>Domaines excellents (&gt;=80)</span></span><span class="val good">{{ scoreSummary.excellentCount }}</span></div>
+                    </div>
+                    <div class="hover-sep"></div>
+                    <button type="button" class="hover-calc-btn" @click="scoreDialogVisible = true; scoreTab = 'calculation'; scoreHover = false"><i class="pi pi-info-circle"></i><span>Comment est-il calculé ?</span></button>
+                    <p class="hover-foot">Score calculé à chaque actualisation basé sur les métriques système Oracle</p>
                 </div>
               </div>
             </div>
@@ -206,17 +287,15 @@ onMounted(() => { void load() })
           </div>
           <div class="db-header-bottom">
             <div class="meta-row">
-              <span class="meta-item"><span class="meta-label">Version :</span> <strong>—</strong></span>
+              <span class="meta-item"><span class="meta-label">Version :</span> <strong>{{ dbVersion }}</strong></span>
               <span class="meta-sep">|</span>
-              <span class="meta-item"><i class="pi pi-clock meta-ico"></i><span class="meta-label">Disponibilité :</span> <strong>5h 59min</strong></span>
+              <span class="meta-item"><i class="pi pi-clock meta-ico"></i><span class="meta-label">Disponibilité :</span> <strong>{{ uptimeLabel }}</strong></span>
             </div>
             <button type="button" class="pdf-btn" disabled><i class="pi pi-file-pdf"></i><span>Exporter en PDF</span></button>
           </div>
         </header>
 
         <div class="detail-content">
-          <Message severity="warn" :closable="false" class="demo-note">Aperçu maquette MVP : identité/statut réels ; scores/métriques détaillées de démonstration en attendant les collectes Oracle complètes.</Message>
-
           <section class="panel exec-panel">
             <div class="panel-head exec-head"><i class="pi pi-shield head-icon"></i><h2>Synthèse exécutive</h2></div>
             <div class="exec-content">
@@ -225,19 +304,19 @@ onMounted(() => { void load() })
                 <div class="posture-body">
                   <div class="posture-top">
                     <span class="kicker">Posture globale</span>
-                    <span class="posture-title">Attention</span>
+                    <span class="posture-title">{{ executive?.posture ?? '—' }}</span>
                   </div>
-                  <p class="posture-desc">Plusieurs domaines méritent attention. 0 action immédiate et 6 prioritaires identifiées.</p>
+                  <p class="posture-desc">{{ executive?.posture_description ?? 'Synthèse indisponible.' }}</p>
                   <div class="plan-block">
                     <div class="plan-head">
                       <span class="kicker">Plan d'action complet</span>
-                      <span class="plan-total">19 au total</span>
+                      <span class="plan-total">{{ executive?.action_plan?.total ?? 0 }} au total</span>
                     </div>
                     <div class="plan-chips">
-                      <span class="plan-chip"><i class="dot red"></i><strong>0</strong><span>Immédiate</span></span>
-                      <span class="plan-chip"><i class="dot orange"></i><strong>6</strong><span>Prioritaire</span></span>
-                      <span class="plan-chip"><i class="dot yellow"></i><strong>7</strong><span>Surveillance</span></span>
-                      <span class="plan-chip"><i class="dot blue"></i><strong>6</strong><span>Optimisation</span></span>
+                      <span class="plan-chip"><i class="dot red"></i><strong>{{ executive?.action_plan?.immediate ?? 0 }}</strong><span>Immédiate</span></span>
+                      <span class="plan-chip"><i class="dot orange"></i><strong>{{ executive?.action_plan?.priority ?? 0 }}</strong><span>Prioritaire</span></span>
+                      <span class="plan-chip"><i class="dot yellow"></i><strong>{{ executive?.action_plan?.surveillance ?? 0 }}</strong><span>Surveillance</span></span>
+                      <span class="plan-chip"><i class="dot blue"></i><strong>{{ executive?.action_plan?.optimization ?? 0 }}</strong><span>Optimisation</span></span>
                     </div>
                   </div>
                 </div>
@@ -246,18 +325,18 @@ onMounted(() => { void load() })
               <div class="kpi-grid">
                 <div class="kpi-card good">
                   <div class="kpi-kicker"><i class="pi pi-shield"></i><span>Disponibilité</span></div>
-                  <div class="kpi-main">Opérationnelle</div>
-                  <p>Disponibilité : 5h 59min</p>
+                  <div class="kpi-main">{{ executive?.availability?.label ?? '—' }}</div>
+                  <p>{{ executive?.availability?.detail ?? '—' }}</p>
                 </div>
                 <div class="kpi-card good">
                   <div class="kpi-kicker"><i class="pi pi-gauge"></i><span>Performance opérationnelle</span></div>
-                  <div class="kpi-main">83% — Excellent</div>
-                  <p>Mémoire et temps de réponse satisfaisants</p>
+                  <div class="kpi-main">{{ performanceLabel }}</div>
+                  <p>{{ executive?.performance?.detail ?? '—' }}</p>
                 </div>
                 <div class="kpi-card good">
                   <div class="kpi-kicker"><i class="pi pi-chart-line"></i><span>Niveau de risque</span></div>
-                  <div class="kpi-main">Faible</div>
-                  <p>0 actions immédiates, 6 prioritaires</p>
+                  <div class="kpi-main">{{ executive?.risk?.label ?? '—' }}</div>
+                  <p>{{ executive?.risk?.detail ?? '—' }}</p>
                 </div>
               </div>
 
@@ -265,18 +344,21 @@ onMounted(() => { void load() })
                 <div class="attention-col">
                   <div class="subhead"><i class="pi pi-exclamation-triangle"></i><span>Points d'attention</span></div>
                   <ul class="attention-list">
-                    <li class="att bad"><i class="dot red"></i><span><strong>Sauvegardes (36%)</strong> — Sauvegardes à auditer</span></li>
-                    <li class="att warn"><i class="dot yellow"></i><span><strong>Sécurité (65%)</strong> — Audits et privilèges à vérifier</span></li>
-                    <li class="att warn"><i class="dot yellow"></i><span><strong>Journalisation (75%)</strong> — Mode journalisation à vérifier</span></li>
+                    <li v-for="(point, i) in attentionPoints" :key="`${point.view}-${i}`" class="att" :class="Number(point.score ?? 100) < 40 ? 'bad' : 'warn'">
+                      <i class="dot" :class="Number(point.score ?? 100) < 40 ? 'red' : 'yellow'"></i>
+                      <span><strong>{{ point.name }}<template v-if="point.score != null"> ({{ point.score }}%)</template></strong> — {{ point.detail }}</span>
+                    </li>
+                    <li v-if="!attentionPoints.length" class="att warn"><i class="dot yellow"></i><span>Aucun point d'attention identifié.</span></li>
                   </ul>
-                  <a href="#" class="orange-link mt" @click.prevent>Voir toutes les recommandations <i class="pi pi-arrow-right"></i></a>
+                  <a href="#" class="orange-link mt" @click.prevent="goNav({ route: 'supervision-recommendations' })">Voir toutes les recommandations <i class="pi pi-arrow-right"></i></a>
                 </div>
                 <div class="attention-col">
                   <div class="subhead"><i class="pi pi-bolt"></i><span>Actions recommandées</span></div>
                   <ul class="action-list">
-                    <li class="act bad"><span class="arrow">→</span><span>Auditer la stratégie de sauvegarde (Sauvegardes).</span></li>
-                    <li class="act warn"><span class="arrow">→</span><span>Auditer avant action les contrôles de sécurité (Sécurité).</span></li>
-                    <li class="act warn"><span class="arrow">→</span><span>Vérifier la configuration de journalisation (Journalisation).</span></li>
+                    <li v-for="(action, i) in recommendedActions" :key="i" class="act" :class="Number(attentionPoints[i]?.score ?? 100) < 40 ? 'bad' : 'warn'">
+                      <span class="arrow">→</span><span>{{ action }}</span>
+                    </li>
+                    <li v-if="!recommendedActions.length" class="act warn"><span class="arrow">→</span><span>Aucune action recommandée.</span></li>
                   </ul>
                 </div>
               </div>
@@ -285,17 +367,17 @@ onMounted(() => { void load() })
 
           <section class="panel domains-panel">
             <div class="panel-head domains-head-row">
-              <div class="domains-head-left"><i class="pi pi-th-large head-icon"></i><h2>Accès rapide aux 14 domaines de supervision</h2></div>
+              <div class="domains-head-left"><i class="pi pi-th-large head-icon"></i><h2>Accès rapide aux {{ domainCards.length }} domaines de supervision</h2></div>
               <span class="domains-sub">— cliquez pour ouvrir la vue détaillée</span>
             </div>
             <div class="domains-grid">
-              <button v-for="d in domainCards" :key="d.name" type="button" class="domain-card" :class="`tone-${d.dot}`" @click="d.name === 'Performance' ? goNav({ route: 'supervision-performance' }) : undefined">
-                <span class="status-dot" :class="d.dot" aria-hidden="true"></span>
+              <button v-for="d in domainCards" :key="d.name" type="button" class="domain-card" :class="`tone-${d.tone}`" @click="goNav({ route: d.route })">
+                <span class="status-dot" :class="d.tone" aria-hidden="true"></span>
                 <div class="domain-card-body">
                   <div class="domain-top">
-                    <span class="domain-icon" :class="d.dot"><i class="pi" :class="d.icon"></i></span>
+                    <span class="domain-icon" :class="d.tone"><i class="pi" :class="d.icon"></i></span>
                     <span class="domain-name">{{ d.name }}</span>
-                    <span v-if="d.score" class="domain-score" :class="d.dot">{{ d.score }}</span>
+                    <span v-if="d.score" class="domain-score" :class="d.tone">{{ d.score }}</span>
                   </div>
                   <p class="domain-desc">{{ d.desc }}</p>
                 </div>
@@ -307,31 +389,39 @@ onMounted(() => { void load() })
           <section class="bottom-grid">
             <article class="panel bottom-card">
               <div class="panel-head"><i class="pi pi-database head-icon"></i><h2>Tablespaces à surveiller</h2></div>
-              <div class="ts-item">
-                <div class="ts-row"><span class="ts-name">SYSTEM</span><span class="ts-pct">99.2%</span></div>
-                <div class="ts-bar"><div class="ts-fill" style="width:99.2%"></div></div>
-                <div class="ts-note">Surveillance recommandée <i class="pi pi-info-circle"></i></div>
-                <div class="ts-meta">Marge : 32767.6 GB · Autoextend actif</div>
-              </div>
-              <div class="ts-item">
-                <div class="ts-row"><span class="ts-name">SYSAUX</span><span class="ts-pct">88.1%</span></div>
-                <div class="ts-bar"><div class="ts-fill" style="width:88.1%"></div></div>
-                <div class="ts-note">Surveillance recommandée <i class="pi pi-info-circle"></i></div>
-                <div class="ts-meta">Marge : 32767.1 GB · Autoextend actif</div>
-              </div>
-              <a href="#" class="orange-link bottom-link" @click.prevent">Voir détail Capacité <i class="pi pi-arrow-right"></i></a>
+              <template v-if="topTablespaces.length">
+                <div class="ts-item" v-for="ts in topTablespaces" :key="ts.tablespace_name">
+                  <div class="ts-row"><span class="ts-name">{{ ts.tablespace_name }}</span><span class="ts-pct">{{ Number(ts.used_pct||0).toFixed(1) }}%</span></div>
+                  <div class="ts-bar"><div class="ts-fill" :style="{width: Math.min(Number(ts.used_pct||0),100)+'%'}"></div></div>
+                  <div class="ts-note">{{ Number(ts.used_pct||0)>=85 ? 'Surveillance recommandée' : 'État normal' }} <i class="pi pi-info-circle"></i></div>
+                  <div class="ts-meta">Libre : {{ Number(ts.free_gb||0).toFixed(2) }} GB · Autoextend {{ ts.autoextend }}</div>
+                </div>
+              </template>
+              <div v-else class="empty-state"><i class="pi pi-info-circle"></i><p>Données capacité non collectées</p></div>
+              <a href="#" class="orange-link bottom-link" @click.prevent="goNav({route:'supervision-capacity'})">Voir détail Capacité <i class="pi pi-arrow-right"></i></a>
             </article>
 
             <article class="panel bottom-card">
               <div class="panel-head"><i class="pi pi-server head-icon"></i><h2>Sessions utilisateur Oracle</h2></div>
-              <div class="empty-state"><i class="pi pi-check-circle"></i><p>Aucune session active détectée</p></div>
-              <a href="#" class="orange-link bottom-link" @click.prevent">Voir détail Performance <i class="pi pi-arrow-right"></i></a>
+              <div v-if="overviewSessions" class="kv-list">
+                <div class="kv-row"><span>Total</span><strong>{{ overviewSessions.total ?? '—' }}</strong></div>
+                <div class="kv-row"><span>Actives</span><strong>{{ overviewSessions.ACTIVE ?? '—' }}</strong></div>
+                <div class="kv-row"><span>Inactives</span><strong>{{ overviewSessions.INACTIVE ?? '—' }}</strong></div>
+                <div class="kv-row"><span>Bloquées</span><strong>{{ overviewSessions.blocked ?? '—' }}</strong></div>
+              </div>
+              <div v-else class="empty-state"><i class="pi pi-info-circle"></i><p>Données sessions non collectées</p></div>
+              <a href="#" class="orange-link bottom-link" @click.prevent="goNav({route:'supervision-processes'})">Voir détail Processus <i class="pi pi-arrow-right"></i></a>
             </article>
 
             <article class="panel bottom-card">
               <div class="panel-head"><i class="pi pi-exclamation-circle head-icon"></i><h2>Alertes critiques 24h <i class="pi pi-info-circle info-ico"></i></h2></div>
-              <div class="empty-state"><i class="pi pi-check-circle"></i><p>Aucune alerte critique sur les dernières 24h</p></div>
-              <a href="#" class="orange-link bottom-link" @click.prevent">Voir le dashboard des alertes <i class="pi pi-arrow-right"></i></a>
+              <div class="kv-list">
+                <div class="kv-row"><span>Période</span><strong>{{ overviewAlerts?.total ?? 0 }} alerte(s)<template v-if="overviewAlerts?.window_hours != null"> sur {{ overviewAlerts.window_hours }}h</template></strong></div>
+                <div v-if="overviewAlerts?.critical != null" class="kv-row"><span>Critiques</span><strong>{{ overviewAlerts.critical }}</strong></div>
+                <div v-if="overviewAlerts?.warning != null" class="kv-row"><span>Avertissements</span><strong>{{ overviewAlerts.warning }}</strong></div>
+                <div v-if="overviewAlerts?.info != null" class="kv-row"><span>Info</span><strong>{{ overviewAlerts.info }}</strong></div>
+              </div>
+              <a href="#" class="orange-link bottom-link" @click.prevent="goNav({route:'supervision-oracle-alerts'})">Voir le dashboard des alertes <i class="pi pi-arrow-right"></i></a>
             </article>
           </section>
 
@@ -353,7 +443,7 @@ onMounted(() => { void load() })
             </ul>
           </div>
 
-          <div class="page-footnote">Score calculé sur 12 domaines pondérés · <strong>oradbmon</strong> — Supervision et diagnostic Oracle</div>
+          <div class="page-footnote">Score calculé sur {{ scoreDomains.length }} domaines pondérés · <strong>oradbmon</strong> — Supervision et diagnostic Oracle</div>
         </div>
       </template>
     </main>
@@ -380,16 +470,28 @@ onMounted(() => { void load() })
         <div class="score-modal-body">
           <section v-if="scoreTab === 'overview'" class="score-pane">
             <h3 class="score-pane-title"><span class="title-bar blue"></span>Qu'est-ce que le Score de Santé Global ?</h3>
-            <p class="score-text">Le Score de Santé Global évalue l'état de votre base Oracle à chaque actualisation, basé sur 12 indicateurs clés : Capacité, Sauvegardes, Performance, Alertes, Sécurité, Journalisation, Objets, Verrous, Jobs, Attentes, Fichiers et Processus — chacun pondéré selon sa criticité opérationnelle.</p>
+            <p class="score-text">Le Score de Santé Global évalue l'état de votre base Oracle à chaque actualisation, basé sur {{ globalHealth?.valid_views_count ?? 0 }} indicateurs clés : Capacité, Sauvegardes, Performance, Alertes, Sécurité, Journalisation, Objets, Verrous, Jobs, Attentes, Fichiers et Processus — chacun pondéré selon sa criticité opérationnelle.</p>
 
-            <div class="score-callout warn">
+            <div v-if="globalHealth?.verdict_bounded" class="score-callout warn">
               <div class="callout-icon"><i class="pi pi-exclamation-triangle"></i></div>
               <div class="callout-content">
-                <h4>Verdict borné à Attention</h4>
+                <h4>{{ verdictLabel }}</h4>
                 <p>Le nombre affiché reste la moyenne pondérée réelle. Le verdict global est borné parce que les domaines suivants exigent une action :</p>
                 <ul class="callout-list">
-                  <li><span class="dot orange"></span><strong>Sauvegardes</strong> <span class="mini-badge crit">Critique</span> <span class="callout-score">(36%)</span></li>
+                  <li v-for="(reason, i) in globalHealth?.verdict_bound_reasons ?? []" :key="i">
+                    <span class="dot orange"></span><strong>{{ reasonName(reason) }}</strong>
+                    <span class="mini-badge crit">{{ reason.kind === 'critical' ? 'Critique' : 'Plafonné' }}</span>
+                    <span class="callout-score">({{ reason.score }}%)</span>
+                  </li>
+                  <li v-if="!(globalHealth?.verdict_bound_reasons ?? []).length"><span class="dot orange"></span><span>Aucun facteur limitant identifié.</span></li>
                 </ul>
+              </div>
+            </div>
+            <div v-else class="score-callout neutral">
+              <div class="callout-icon"><i class="pi pi-info-circle"></i></div>
+              <div class="callout-content">
+                <h4>Verdict non borné</h4>
+                <p>Le verdict global n'est pas limité : aucun domaine essentiel ne reste critique ou plafonné.</p>
               </div>
             </div>
 
@@ -426,10 +528,11 @@ onMounted(() => { void load() })
               <div class="example-inner">
                 <div class="example-title"><i class="pi pi-calculator"></i><span>Exemple de calcul concret :</span></div>
                 <div class="example-lines">
-                  <div>Capacité = 85% (poids 20) → 85 × 20 = 1700</div>
-                  <div>Sauvegardes = 90% (poids 20) → 90 × 20 = 1800</div>
-                  <div>Performance = 70% (poids 15) → 70 × 15 = 1050</div>
-                  <div class="example-total">Total = (1700 + 1800 + 1050 + ...) / (20 + 20 + 15 + ...) = Score final</div>
+                  <template v-if="exampleRows.length">
+                    <div v-for="row in exampleRows" :key="row.name">{{ row.name }} = {{ row.score }}% (poids {{ row.weight }}) → {{ row.score }} × {{ row.weight }} = {{ row.contribution }}</div>
+                    <div class="example-total">Total = ({{ exampleTotal }}) / ({{ exampleWeights }}) = Exemple partiel sur 3 domaines · dénominateur complet : {{ globalHealth?.available_weight ?? '—' }}</div>
+                  </template>
+                  <div v-else>Données de score indisponibles.</div>
                 </div>
               </div>
             </div>
@@ -451,14 +554,14 @@ onMounted(() => { void load() })
             <div class="domains-eval">
               <div class="domains-eval-head"><span><i class="pi pi-list-check"></i>Domaines évalués</span><span class="pill">Scores du calcul global</span></div>
               <div class="domains-eval-list">
-                <div v-for="d in scoreDomains" :key="d.name" class="domains-eval-row" :class="`tint-${d.tint}`">
+                <div v-for="d in scoreDomains" :key="d.name" class="domains-eval-row" :class="toneTintClass(d.tone)">
                   <div class="d-main">
                     <div class="d-top">
                       <span class="d-name"><i class="pi" :class="d.icon"></i>{{ d.name }}</span>
-                      <span class="d-weight-badge" :class="weightBadgeClass(d.weight)">{{ d.weight }} pts</span>
+                      <span class="d-weight-badge" :class="weightBadgeClass(d.weight ?? 0)">{{ d.weight ?? '—' }} pts</span>
                     </div>
-                    <div class="d-bar"><div class="d-fill" :class="{ bad: d.score < 40, warn: d.score >= 40 && d.score < 80, good: d.score >= 80 }" :style="{ width: d.score + '%' }"></div></div>
-                    <div class="d-score-text">{{ d.score }}%</div>
+                    <div class="d-bar"><div class="d-fill" :class="d.tone" :style="{ width: barWidth(d.score) }"></div></div>
+                    <div class="d-score-text">{{ scorePercent(d.score) }}</div>
                   </div>
                 </div>
               </div>
@@ -471,21 +574,21 @@ onMounted(() => { void load() })
                       <span class="d-name"><i class="pi" :class="d.icon"></i>{{ d.name }}</span>
                       <span class="d-weight-badge w-info">{{ d.note }}</span>
                     </div>
-                    <div class="d-bar"><div class="d-fill warn" :style="{ width: d.score + '%' }"></div></div>
-                    <div class="d-score-text">{{ d.score }}% —</div>
+                    <div class="d-bar"><div class="d-fill warn" :style="{ width: barWidth(d.score) }"></div></div>
+                    <div class="d-score-text">{{ scorePercent(d.score) }} —</div>
                     <p class="d-info-desc"><strong>Indice de Vigilance Licence</strong> — exposition technique aux options et packs Oracle</p>
                   </div>
                 </div>
               </div>
 
-              <p class="domains-calc-note">Les 12 domaines ci-dessus sont comptabilisés dans le score global selon leur poids respectif. Licences est un indicateur stratégique de conformité contractuelle, distinct du score de santé opérationnelle.</p>
+              <p class="domains-calc-note">Les {{ scoreDomains.length }} domaines ci-dessus sont comptabilisés dans le score global selon leur poids respectif. Licences est un indicateur stratégique de conformité contractuelle, distinct du score de santé opérationnelle.</p>
 
               <div class="live-calc-card">
                 <div class="live-calc-title"><i class="pi pi-chart-bar"></i><span>Calcul en direct avec vos données</span></div>
                 <div class="live-calc-row">
                   <span class="live-calc-label">Votre score actuel:</span>
-                  <span class="live-calc-value">78%</span>
-                  <span class="live-calc-badge">Attention</span>
+                  <span class="live-calc-value">{{ scoreValue }}<template v-if="scoreValue !== '—'">%</template></span>
+                  <span class="live-calc-badge">{{ scoreStatus }}</span>
                 </div>
               </div>
             </div>
@@ -493,10 +596,10 @@ onMounted(() => { void load() })
 
           <section v-else class="score-pane">
             <h3 class="score-pane-title"><span class="title-bar purple"></span>Que faire selon votre score ?</h3>
-            <div class="action-tier excellent"><div class="tier-head"><i class="pi pi-check-circle"></i><h4>Score Excellent (80-100)</h4></div><p>Votre base Oracle est en excellent état. Maintenez la surveillance.</p><ul><li><span class="tier-mark">✓</span><span>Maintenir les bonnes pratiques actuelles</span></li><li><span class="tier-mark">✓</span><span>Surveiller l'évolution des tendances</span></li><li><span class="tier-mark">✓</span><span>Planifier les optimisations futures</span></li></ul></div>
+            <div class="action-tier excellent"><div class="tier-head"><i class="pi pi-check-circle"></i><h4>Score Excellent (&gt;=80)</h4></div><p>Votre base Oracle est en excellent état. Maintenez la surveillance.</p><ul><li><span class="tier-mark">✓</span><span>Maintenir les bonnes pratiques actuelles</span></li><li><span class="tier-mark">✓</span><span>Surveiller l'évolution des tendances</span></li><li><span class="tier-mark">✓</span><span>Planifier les optimisations futures</span></li></ul></div>
             <div class="action-tier good"><div class="tier-head"><i class="pi pi-info-circle"></i><h4>Score Bon (60-79)</h4></div><p>Bonne base, quelques améliorations possibles.</p><ul><li><span class="tier-mark">→</span><span>Identifier les domaines en attention</span></li><li><span class="tier-mark">→</span><span>Planifier des actions d'amélioration</span></li><li><span class="tier-mark">→</span><span>Surveiller les tendances à la baisse</span></li></ul></div>
             <div class="action-tier warn"><div class="tier-head"><i class="pi pi-exclamation-triangle"></i><h4>Score Attention (40-59)</h4></div><p>Des risques existent. Actions nécessaires.</p><ul><li><span class="tier-mark">!</span><span>Prioriser les domaines critiques</span></li><li><span class="tier-mark">!</span><span>Appliquer les recommandations urgentes</span></li><li><span class="tier-mark">!</span><span>Surveiller l'évolution quotidiennement</span></li></ul></div>
-            <div class="action-tier crit"><div class="tier-head"><i class="pi pi-times-circle"></i><h4>Score Critique (&lt; 40)</h4></div><p>Stratégie nécessitant des améliorations immédiates.</p><ul><li><span class="tier-mark">⚠</span><span>Traiter les alertes critiques immédiatement</span></li><li><span class="tier-mark">⚠</span><span>Consulter un DBA si nécessaire</span></li><li><span class="tier-mark">⚠</span><span>Documenter les actions correctives</span></li></ul></div>
+            <div class="action-tier crit"><div class="tier-head"><i class="pi pi-times-circle"></i><h4>Score Critique (&lt;40)</h4></div><p>Stratégie nécessitant des améliorations immédiates.</p><ul><li><span class="tier-mark">⚠</span><span>Traiter les alertes critiques immédiatement</span></li><li><span class="tier-mark">⚠</span><span>Consulter un DBA si nécessaire</span></li><li><span class="tier-mark">⚠</span><span>Documenter les actions correctives</span></li></ul></div>
           </section>
         </div>
 
@@ -535,7 +638,7 @@ onMounted(() => { void load() })
 .db-top-left{display:flex;align-items:center;gap:.75rem;min-width:0}
 .db-icon-box{width:36px;height:36px;border-radius:10px;background:#fff7ed;color:#ea580c;display:grid;place-items:center;flex-shrink:0;font-size:1rem}
 .db-ident{display:flex;align-items:center;gap:.5rem;min-width:0}.db-name{margin:0;font-size:1.75rem;font-weight:800;color:#111827;line-height:1;letter-spacing:-.02em;white-space:nowrap}.db-dot{color:#9ca3af;font-size:1.2rem;line-height:1}.env-badge{display:inline-flex;align-items:center;padding:.2rem .55rem;border-radius:999px;background:#f3e8ff;color:#7c3aed;font-size:.72rem;font-weight:700;line-height:1}
-.db-top-center{display:flex;justify-content:center}.score-hover-wrap{position:relative;display:inline-flex;justify-content:center}.score-block{display:flex;align-items:center;gap:.75rem}.score-block-btn{appearance:none;border:1px solid #fed7aa;background:linear-gradient(180deg,#fff7ed,#fff);padding:.55rem .85rem;border-radius:.75rem;cursor:pointer;transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}.score-block-btn:hover,.score-hover-wrap:hover .score-block-btn,.score-block-btn:focus-visible{transform:translateY(-1px);box-shadow:0 8px 20px rgba(249,115,22,.12);border-color:#fb923c}.score-block-btn:focus-visible{outline:2px solid #fb923c;outline-offset:2px}.score-value{font-size:2rem;font-weight:800;color:#ea580c;line-height:1;min-width:62px}.score-sub{display:flex;flex-direction:column;align-items:flex-start;gap:.2rem}.score-title{font-size:.72rem;font-weight:600;color:#4b5563}.score-bar{width:96px;height:8px;background:#e5e7eb;border-radius:999px;overflow:hidden}.score-bar-fill{width:78%;height:100%;background:linear-gradient(90deg,#f97316,#ea580c);border-radius:999px}.score-chip{font-size:.68rem;font-weight:600;color:#9a3412;background:#ffedd5;border:1px solid #fed7aa;padding:.18rem .5rem;border-radius:999px;white-space:nowrap}
+.db-top-center{display:flex;justify-content:center}.score-hover-wrap{position:relative;display:inline-flex;justify-content:center}.score-block{display:flex;align-items:center;gap:.75rem}.score-block-btn{appearance:none;border:1px solid #fed7aa;background:linear-gradient(180deg,#fff7ed,#fff);padding:.55rem .85rem;border-radius:.75rem;cursor:pointer;transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}.score-block-btn:hover,.score-hover-wrap:hover .score-block-btn,.score-block-btn:focus-visible{transform:translateY(-1px);box-shadow:0 8px 20px rgba(249,115,22,.12);border-color:#fb923c}.score-block-btn:focus-visible{outline:2px solid #fb923c;outline-offset:2px}.score-value{font-size:2rem;font-weight:800;color:#ea580c;line-height:1;min-width:62px}.score-sub{display:flex;flex-direction:column;align-items:flex-start;gap:.2rem}.score-title{font-size:.72rem;font-weight:600;color:#4b5563}.score-bar{width:96px;height:8px;background:#e5e7eb;border-radius:999px;overflow:hidden}.score-bar-fill{width:0%;height:100%;background:linear-gradient(90deg,#f97316,#ea580c);border-radius:999px}.score-chip{font-size:.68rem;font-weight:600;color:#9a3412;background:#ffedd5;border:1px solid #fed7aa;padding:.18rem .5rem;border-radius:999px;white-space:nowrap}
 .score-hover-card{position:absolute;top:calc(100% + 10px);left:50%;width:320px;margin-left:-160px;background:#fff;border:1px solid #e5e7eb;border-radius:.65rem;box-shadow:0 20px 40px rgba(15,23,42,.16);padding:1rem;z-index:1200;text-align:left}
 .score-hover-card::before{content:"";position:absolute;top:-6px;left:50%;width:12px;height:12px;margin-left:-6px;background:#fff;border-left:1px solid #e5e7eb;border-top:1px solid #e5e7eb;transform:rotate(45deg)}
 .hover-top{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.65rem}
@@ -661,6 +764,7 @@ onMounted(() => { void load() })
 .ts-note{margin-top:.45rem;font-size:.76rem;color:#64748b;display:flex;align-items:center;gap:.35rem}
 .ts-note i{font-size:.72rem;color:#94a3b8}
 .ts-meta{font-size:.72rem;color:#94a3b8;margin-top:.15rem}
+.kv-list{display:flex;flex-direction:column;gap:.55rem;margin:.25rem 0 .75rem}.kv-row{display:flex;justify-content:space-between;gap:1rem;font-size:.88rem;color:#374151;padding:.45rem 0;border-bottom:1px solid #f3f4f6}.kv-row strong{color:#111827}
 .empty-state{padding:2.5rem 1.25rem;text-align:center;color:#64748b;flex:1}
 .empty-state i{font-size:2.2rem;color:#22c55e;display:block;margin-bottom:.75rem;transition:transform .22s ease}
 .bottom-card:hover .empty-state i{transform:scale(1.05)}
@@ -708,11 +812,15 @@ onMounted(() => { void load() })
 .score-text{margin:0 0 1.25rem;color:#4b5563;line-height:1.75;font-size:1rem}
 .score-callout{display:flex;gap:.85rem;padding:1rem 1.1rem;border-radius:.6rem;border:1px solid #fed7aa;border-left:4px solid #f97316;background:#fff7ed;margin:0 0 1.5rem}
 .score-callout.good{background:#f0fdf4;border-color:#bbf7d0;border-left-color:#22c55e}
+.score-callout.neutral{background:#f8fafc;border-color:#e2e8f0;border-left-color:#94a3b8}
 .callout-icon{width:28px;height:28px;color:#ea580c;display:grid;place-items:center;flex-shrink:0;margin-top:.1rem;font-size:1.35rem}
 .callout-icon.good{color:#22c55e}
+.score-callout.neutral .callout-icon{color:#64748b}
 .callout-content{min-width:0}
 .score-callout h4{margin:0 0 .35rem;font-size:1rem;color:#9a3412;font-weight:700}.score-callout.good h4{color:#166534}
+.score-callout.neutral h4{color:#475569}
 .score-callout p{margin:0;color:#9a3412;font-size:.92rem;line-height:1.55}.score-callout.good p{color:#166534}
+.score-callout.neutral p{color:#475569}
 .callout-list,.check-lines{list-style:none;margin:.65rem 0 0;padding:0;display:flex;flex-direction:column;gap:.4rem}
 .callout-list li,.check-lines li{display:flex;align-items:center;gap:.5rem;font-size:.92rem;color:#9a3412}
 .check-lines li{color:#15803d;align-items:flex-start}.check-mark{color:#22c55e;font-weight:700;line-height:1.3}

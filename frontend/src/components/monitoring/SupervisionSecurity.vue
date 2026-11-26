@@ -1,87 +1,31 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
-import secUsersData from '@/data/securityUsers.json'
-import secPrivsData from '@/data/securityPrivileges.json'
-
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
-type Tab='overview'|'users'|'audit'|'findings'|'help'
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, domainSnapshot, dbVersion, uptimeLabel } = d
+type Tab='overview'|'users'|'roles'|'help'
 const tab = ref<Tab>('overview')
-
-type Row = string[]
-const userRows = (secUsersData as Row[]).slice(1)
-const privRows = (secPrivsData as Row[]).slice(1)
-const userHeaders = (secUsersData as Row[])[0] || []
-const privHeaders = (secPrivsData as Row[])[0] || []
-
-const userQ = ref(''); const userStatus = ref('all'); const userType = ref('all'); const userPage = ref(1); const pageSize = 15
-const filteredUsers = computed(() => userRows.filter(r => {
-  const q = userQ.value.trim().toLowerCase()
-  if (userStatus.value !== 'all' && r[1] !== userStatus.value) return false
-  if (userType.value !== 'all' && r[5] !== userType.value) return false
-  if (!q) return true
-  return r.join(' ').toLowerCase().includes(q)
-}))
-const userPages = computed(() => Math.max(1, Math.ceil(filteredUsers.value.length / pageSize)))
-const pagedUsers = computed(() => filteredUsers.value.slice((userPage.value-1)*pageSize, userPage.value*pageSize))
-watch([userQ,userStatus,userType], () => { userPage.value = 1 })
-
-const privQ = ref(''); const privRisk = ref('all'); const privPage = ref(1)
-const filteredPrivs = computed(() => privRows.filter(r => {
-  const q = privQ.value.trim().toLowerCase()
-  if (privRisk.value !== 'all' && r[3] !== privRisk.value) return false
-  if (!q) return true
-  return r.join(' ').toLowerCase().includes(q)
-}))
-const privPages = computed(() => Math.max(1, Math.ceil(filteredPrivs.value.length / pageSize)))
-const pagedPrivs = computed(() => filteredPrivs.value.slice((privPage.value-1)*pageSize, privPage.value*pageSize))
-watch([privQ,privRisk], () => { privPage.value = 1 })
-
-const riskClass = (r:string) => r === 'Élevé' ? 'bad' : r === 'Moyen' ? 'warn' : r === 'Faible' ? 'info' : 'muted-b'
+const snap = computed(() => domainSnapshot('security'))
+const hasReal = computed(() => snap.value?.status === 'success')
+const payload = computed(() => (snap.value?.payload as any) || {})
+const users = computed(() => (payload.value.users as any[] || []))
+const roles = computed(() => (payload.value.roles as any[] || []))
+const openUsers = computed(() => users.value.filter(u => String(u.account_status||'').toUpperCase()==='OPEN').length)
 </script>
 <template>
-  <SupervisionDetailShell active-id="securite" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Sécurité Oracle</h2><p class="intro-sub">Contrôles sécurité, utilisateurs et privilèges</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Score Sécurité</div><div class="sb-value warn">65%</div></div></div></section>
-    <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Comptes OPEN</div><span class="kpi-tag info">Info</span></div><div class="kpi-main-row"><div class="kpi-value">9</div><div class="kpi-icon-box slate"><i class="pi pi-users"></i></div></div><div class="kpi-sub">39 comptes total</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Comptes à risque</div><span class="kpi-tag warn">Attention</span></div><div class="kpi-main-row"><div class="kpi-value">0</div><div class="kpi-icon-box amber"><i class="pi pi-exclamation-triangle"></i></div></div><div class="kpi-sub">Sous-ensemble connectables</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Audit Oracle</div><span class="kpi-tag warn">Partiel</span></div><div class="kpi-main-row"><div class="kpi-value sm">Actif</div><div class="kpi-icon-box amber"><i class="pi pi-eye"></i></div></div><div class="kpi-sub">AUDIT_SYS_OPERATIONS à vérifier</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Privilèges sensibles</div><span class="kpi-tag warn">Revue</span></div><div class="kpi-main-row"><div class="kpi-value">59</div><div class="kpi-icon-box amber"><i class="pi pi-key"></i></div></div><div class="kpi-sub">17 comptes concernés</div></article>
+  <SupervisionDetailShell active-id="securite" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','security'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
+    <section class="page-intro panel"><div><h2 class="intro-title">Sécurité Oracle</h2><p class="intro-sub">Utilisateurs/rôles depuis DBA_USERS/DBA_ROLES</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Users OPEN</div><div class="sb-value">{{ hasReal ? openUsers : '—' }}</div></div></div></section>
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données sécurité non collectées</strong><p>{{ snap?.error ? String((snap.error as any).message || snap.error) : 'Lancez une actualisation.' }}</p></div></div>
+    <section class="kpi-cards-wrap"><div class="kpi-cards"><article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Utilisateurs</div><span class="kpi-tag info">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? users.length : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-users"></i></div></div></article><article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">OPEN</div><span class="kpi-tag good">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? openUsers : '—' }}</div><div class="kpi-icon-box green"><i class="pi pi-unlock"></i></div></div></article><article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Rôles</div><span class="kpi-tag info">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? roles.length : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-id-card"></i></div></div></article></div></section>
+    <section class="perf-tabs panel"><div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'users',l:'Utilisateurs',i:'pi-users'},{id:'roles',l:'Rôles',i:'pi-id-card'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div><div class="tab-content">
+      <div v-if="tab==='overview'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Résumé</h3></div><div v-if="hasReal" class="kv-grid two"><div class="kv"><span>Utilisateurs</span><strong>{{users.length}}</strong></div><div class="kv"><span>OPEN</span><strong>{{openUsers}}</strong></div><div class="kv"><span>Rôles</span><strong>{{roles.length}}</strong></div></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
+      <div v-else-if="tab==='users'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Utilisateurs</h3><p>{{users.length}}</p></div></div><div v-if="!hasReal" class="muted">Aucune donnée collectée.</div><div v-else class="table-wrap"><table class="data-table"><thead><tr><th>Username</th><th>Status</th><th>Profile</th><th>Auth</th><th>Created</th></tr></thead><tbody><tr v-for="u in users" :key="u.username"><td>{{u.username}}</td><td>{{u.account_status}}</td><td>{{u.profile}}</td><td>{{u.authentication_type}}</td><td>{{u.created||'—'}}</td></tr></tbody></table></div></article></div>
+      <div v-else-if="tab==='roles'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Rôles</h3><p>{{roles.length}}</p></div></div><div v-if="!hasReal" class="muted">Aucune donnée collectée.</div><div v-else class="table-wrap"><table class="data-table"><thead><tr><th>Role</th><th>Password required</th><th>Auth</th></tr></thead><tbody><tr v-for="r in roles" :key="r.role"><td>{{r.role}}</td><td>{{r.password_required}}</td><td>{{r.authentication_type}}</td></tr></tbody></table></div></article></div>
+      <div v-else class="tab-pane"><SupervisionHelpGuide domain="security" title="Guide Sécurité Oracle" /></div>
     </div></section>
-    <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble'},{id:'users',l:'Utilisateurs',i:'pi-users'},{id:'audit',l:'Audit',i:'pi-eye'},{id:'findings',l:'Constats',i:'pi-exclamation-triangle'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
-      <div class="tab-content">
-        <div v-if="tab==='overview'" class="tab-pane">
-          <div class="alert warn"><i class="pi pi-exclamation-triangle"></i><div><strong>Diagnostic sécurité</strong><p>Sécurité correcte — 4/5 contrôles conformes. Améliorations possibles : politique MDP non configurée.</p></div></div>
-          <div class="two-col">
-            <article class="content-card"><div class="card-head"><h3>Synthèse des comptes</h3><p>39 comptes</p></div><div class="kv-grid two"><div class="kv"><span>Comptes OPEN</span><strong>9</strong></div><div class="kv"><span>Comptes verrouillés</span><strong>30</strong></div><div class="kv"><span>Comptes expirés</span><strong>0</strong></div><div class="kv"><span>Jamais connectés (OPEN)</span><strong>2</strong></div></div></article>
-            <article class="content-card"><div class="card-head"><h3>Contrôles de conformité</h3><p>80%</p></div><div class="list"><div class="list-item"><span>Audit activé</span><span class="badge good">Conforme</span></div><div class="list-item"><span>Politique de mots de passe forte</span><span class="badge bad">Non conforme</span></div><div class="list-item"><span>Aucun mot de passe par défaut</span><span class="badge good">Conforme</span></div><div class="list-item"><span>Principe du moindre privilège</span><span class="badge good">Conforme</span></div><div class="list-item"><span>Verrouillage après échecs</span><span class="badge good">Conforme</span></div></div></article>
-          </div>
-        </div>
-        <div v-else-if="tab==='users'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Comptes Oracle</h3><p>{{ filteredUsers.length }} / {{ userRows.length }} comptes</p></div></div>
-          <div class="filter-row"><input v-model="userQ" class="filter-input" placeholder="Rechercher utilisateur, profil, type..." /><select v-model="userStatus" class="filter-select"><option value="all">Tous statuts</option><option value="Actif">Actif</option><option value="Verrouillé">Verrouillé</option><option value="Expiré & Verrouillé">Expiré & Verrouillé</option></select><select v-model="userType" class="filter-select"><option value="all">Tous types</option><option value="Système">Système</option><option value="Applicatif">Applicatif</option></select></div>
-          <div class="table-wrap"><table class="data-table"><thead><tr><th v-for="h in userHeaders" :key="h">{{h}}</th></tr></thead><tbody><tr v-for="r in pagedUsers" :key="r[0]"><td><strong>{{r[0]}}</strong></td><td><span class="badge" :class="r[1]==='Actif'?'good':r[1].includes('Verrouillé')?'warn':'info'">{{r[1]}}</span></td><td>{{r[2]}}</td><td>{{r[3]}}</td><td>{{r[4]}}</td><td>{{r[5]}}</td><td>{{r[6]}}</td><td>{{r[7]}}</td><td><span class="badge" :class="riskClass(r[8])">{{r[8]}}</span></td></tr></tbody></table></div>
-          <div class="pager"><button class="ghost-btn sm" :disabled="userPage<=1" @click="userPage--">Précédent</button><span class="muted">Page {{userPage}} / {{userPages}}</span><button class="ghost-btn sm" :disabled="userPage>=userPages" @click="userPage++">Suivant</button></div>
-        </article></div>
-        <div v-else-if="tab==='audit'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Diagnostic audit</h3><p>Audit actif — aucune tentative échouée. AUDIT_SYS_OPERATIONS non activé. Mode DB standard (DB,EXTENDED recommandé). Couverture améliorable.</p></div>
-          <div class="kv-grid two"><div class="kv"><span>AUDIT_TRAIL</span><strong class="warn-t">NONE</strong><small>Désactivé — aucune trace conservée</small></div><div class="kv"><span>AUDIT_SYS_OPERATIONS</span><strong class="warn-t">FALSE</strong><small>Les opérations SYS ne sont pas tracées</small></div><div class="kv"><span>Couverture des connexions (Unified Audit)</span><strong>Aucune</strong></div><div class="kv"><span>Traçabilité retenue par le score</span><strong>Aucune</strong></div></div>
-          <div class="tip-box mt16"><strong>Couverture de base</strong><p>Audit minimal — Étendre la traçabilité (DB,EXTENDED ou politique unified) + audit_sys_operations. Source : V$PARAMETER.</p></div>
-          <article class="content-card mini mt16"><div class="card-head row"><h3>Tentatives de connexion échouées</h3><span class="badge info">Charger 7 jours</span></div><p class="muted">0 en 24h — aucune tentative échouée observée dans la fenêtre courante.</p></article>
-        </article></div>
-        <div v-else-if="tab==='findings'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Analyse de sécurité</h3><p>{{ filteredPrivs.length }} / {{ privRows.length }} privilèges sensibles affichés · 1 écart détecté (1 configuration à risque).</p></div></div>
-          <div class="stats-row"><div class="stat-pill good"><strong>0</strong><span>Critiques</span></div><div class="stat-pill warn"><strong>1</strong><span>Élevées</span></div><div class="stat-pill info"><strong>0</strong><span>Moyennes</span></div><div class="stat-pill info"><strong>0</strong><span>Faibles</span></div></div>
-          <div class="tip-box mt12">Chaque écart inclut une recommandation et un script SQL adaptable. "Critique" = exposition directe exploitable, "Élevée" = configuration à risque pour la production, "Moyenne" = écart de bonnes pratiques Oracle. Vérifiez les dépendances applicatives avant toute remédiation.</div>
-          <div class="filter-row mt12"><input v-model="privQ" class="filter-input" placeholder="Rechercher bénéficiaire, privilège..." /><select v-model="privRisk" class="filter-select"><option value="all">Tous risques</option><option value="Élevé">Élevé</option><option value="Moyen">Moyen</option><option value="Faible">Faible</option></select></div>
-          <div class="table-wrap"><table class="data-table"><thead><tr><th v-for="h in privHeaders" :key="h">{{h}}</th></tr></thead><tbody><tr v-for="(r,i) in pagedPrivs" :key="i+'-'+r[0]+r[1]"><td>{{r[0]}}</td><td><strong>{{r[1]}}</strong></td><td>{{r[2]}}</td><td><span class="badge" :class="riskClass(r[3])">{{r[3]}}</span></td></tr></tbody></table></div>
-          <div class="pager"><button class="ghost-btn sm" :disabled="privPage<=1" @click="privPage--">Précédent</button><span class="muted">Page {{privPage}} / {{privPages}}</span><button class="ghost-btn sm" :disabled="privPage>=privPages" @click="privPage++">Suivant</button></div>
-          <div class="muted mt12">Source : DBA_ROLE_PRIVS, DBA_SYS_PRIVS, DBA_TAB_PRIVS</div>
-        </article></div>
-        <div v-else class="tab-pane"><SupervisionHelpGuide domain="security" title="Guide de Sécurité Oracle" /></div></div>
-    </section>
   </SupervisionDetailShell>
 </template>
 <style scoped>

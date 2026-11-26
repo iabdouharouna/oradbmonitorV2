@@ -1,70 +1,29 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
-import licData from '@/data/licenceComponents.json'
-
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav } = d
-type Tab='overview'|'options'|'details'|'findings'|'help'
+const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, domainSnapshot, dbVersion, uptimeLabel } = d
+type Tab='overview'|'features'|'options'|'help'
 const tab = ref<Tab>('overview')
-
-type Row = string[]
-const compRows = (licData as Row[]).slice(1)
-const compHeaders = (licData as Row[])[0] || []
-const compQ = ref(''); const compPage = ref(1); const pageSize = 15
-const filteredComps = computed(() => compRows.filter(r => {
-  const q = compQ.value.trim().toLowerCase()
-  if (!q) return true
-  return r.join(' ').toLowerCase().includes(q)
-}))
-const compPages = computed(() => Math.max(1, Math.ceil(filteredComps.value.length / pageSize)))
-const pagedComps = computed(() => filteredComps.value.slice((compPage.value-1)*pageSize, compPage.value*pageSize))
-watch(compQ, () => { compPage.value = 1 })
-
-const paidOptions = ['Advanced Analytics','Advanced Compression','In-Memory Column Store','OLAP','Partitioning','Spatial']
-const constats = [
-  {sev:'À vérifier',title:'Usage observé : Oracle Multitenant',desc:'Usage détecté à confirmer contractuellement.',type:'Usage'},
-  {sev:'À vérifier',title:'6 options payantes présentes dans V$OPTION',desc:'Options détectées techniquement ; vérifier droit d\'usage/licence.',type:'Option'},
-  {sev:'À vérifier',title:'Management Packs configurés : Diagnostics Pack + Tuning Pack',desc:'CONTROL_MANAGEMENT_PACK_ACCESS à vérifier selon contrat.',type:'Pack'},
-  {sev:'Info',title:'Composants installés détectés',desc:'27 composants retournés par le dictionnaire technique.',type:'Technique'},
-  {sev:'Info',title:'Domaine informatif',desc:'Constats techniques, pas verdicts contractuels. Validation avec Oracle/revendeur requise.',type:'Conformité'},
-]
+const snap = computed(() => domainSnapshot('licenses'))
+const hasReal = computed(() => snap.value?.status === 'success')
+const payload = computed(() => (snap.value?.payload as any) || {})
+const features = computed(() => (payload.value.features as any[] || []))
+const options = computed(() => (payload.value.options as any[] || []))
 </script>
 <template>
-  <SupervisionDetailShell active-id="licences" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
-    @load="load" @refresh="refresh" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Exposition Licences Oracle</h2><p class="intro-sub">Visibilité informative sur l'utilisation des options/packs</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Indice vigilance</div><div class="sb-value info">42%</div></div></div></section>
-    <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Édition observée</div><span class="kpi-tag info">Info</span></div><div class="kpi-main-row"><div class="kpi-value sm">23ai</div><div class="kpi-icon-box slate"><i class="pi pi-database"></i></div></div><div class="kpi-sub">Version 23.26.3.0.0 · Inférée depuis V$OPTION</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Options payantes</div><span class="kpi-tag warn">À vérifier</span></div><div class="kpi-main-row"><div class="kpi-value">6</div><div class="kpi-icon-box amber"><i class="pi pi-list"></i></div></div><div class="kpi-sub">6 options payantes sur 9 vérifiées</div></article>
-      <article class="kpi-card tone-amber"><div class="kpi-top"><div class="kpi-label">Packs à vérifier</div><span class="kpi-tag warn">Attention</span></div><div class="kpi-main-row"><div class="kpi-value">2</div><div class="kpi-icon-box amber"><i class="pi pi-box"></i></div></div><div class="kpi-sub">Diagnostics Pack + Tuning Pack configurés</div></article>
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Couverture d'analyse</div><span class="kpi-tag info">Partielle</span></div><div class="kpi-main-row"><div class="kpi-value sm">MVP</div><div class="kpi-icon-box slate"><i class="pi pi-search"></i></div></div><div class="kpi-sub">1 utilisateur + 2 système</div></article>
+  <SupervisionDetailShell active-id="licences" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load" @refresh="refresh(['connectivity','instance','licenses'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
+    <section class="page-intro panel"><div><h2 class="intro-title">Licences / Options</h2><p class="intro-sub">DBA_FEATURE_USAGE_STATISTICS / V$OPTION</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Features détectées</div><div class="sb-value">{{ hasReal ? features.length : '—' }}</div></div></div></section>
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données licences non collectées</strong><p>{{ snap?.error ? String((snap.error as any).message || snap.error) : 'Lancez une actualisation.' }}</p></div></div>
+    <section class="perf-tabs panel"><div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'features',l:'Features',i:'pi-list'},{id:'options',l:'Options',i:'pi-cog'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div><div class="tab-content">
+      <div v-if="tab==='overview'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Résumé</h3></div><div v-if="hasReal" class="kv-grid two"><div class="kv"><span>Features détectées/utilisées</span><strong>{{features.length}}</strong></div><div class="kv"><span>Options</span><strong>{{options.length}}</strong></div></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
+      <div v-else-if="tab==='features'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Feature usage</h3><p>{{features.length}}</p></div></div><div v-if="!hasReal" class="muted">Aucune donnée collectée.</div><div v-else class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Currently used</th><th>Detected</th><th>Last usage</th></tr></thead><tbody><tr v-for="f in features" :key="f.name"><td>{{f.name}}</td><td>{{f.currently_used}}</td><td>{{f.detected_usages}}</td><td>{{f.last_usage_date||'—'}}</td></tr></tbody></table></div></article></div>
+      <div v-else-if="tab==='options'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Options V$OPTION</h3><p>{{options.length}}</p></div></div><div v-if="!hasReal" class="muted">Aucune donnée collectée.</div><div v-else class="table-wrap"><table class="data-table"><thead><tr><th>Parameter</th><th>Value</th></tr></thead><tbody><tr v-for="o in options" :key="o.parameter"><td>{{o.parameter}}</td><td>{{o.value}}</td></tr></tbody></table></div></article></div>
+      <div v-else class="tab-pane"><SupervisionHelpGuide domain="licences" title="Guide Licences Oracle" /></div>
     </div></section>
-    <div class="alert info-strip"><i class="pi pi-info-circle"></i><div><strong>Domaine informatif (non comptabilisé dans le score global).</strong><p>Les informations ci-dessous sont indicatives et doivent être vérifiées contractuellement avec Oracle.</p></div></div>
-    <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble'},{id:'options',l:'Options & Packs',i:'pi-box'},{id:'details',l:'Détails techniques',i:'pi-cog'},{id:'findings',l:'Constats',i:'pi-exclamation-triangle'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
-      <div class="tab-content">
-        <div v-if="tab==='overview'" class="tab-pane"><div class="alert warn"><i class="pi pi-exclamation-triangle"></i><div><strong>Diagnostic licence</strong><p>Indice technique — validation contractuelle non couverte. À confirmer avec votre contrat Oracle ou votre revendeur.</p></div></div><div class="two-col"><article class="content-card"><div class="card-head"><h3>Synthèse licence</h3><p>7/7 sources</p></div><div class="kv-grid two"><div class="kv"><span>Édition</span><strong>Enterprise Edition (23.26.3.0.0)</strong></div><div class="kv"><span>Accès Management Packs</span><strong>DIAGNOSTIC+TUNING</strong></div><div class="kv"><span>Usages payants utilisateur</span><strong>1</strong></div><div class="kv"><span>Infrastructure CPU</span><strong>8 cœurs / 1 socket</strong></div></div><div class="muted mt12">Source : V$VERSION, V$OPTION, V$PARAMETER, V$OSSTAT</div></article><article class="content-card"><div class="card-head"><h3>Options payantes détectées <span class="count-pill">{{paidOptions.length}}</span></h3></div><div class="list"><div class="list-item" v-for="x in paidOptions" :key="x"><span>{{x}}</span><span class="badge warn">Présent</span></div></div></article></div><article class="content-card mt16"><div class="card-head"><h3>Constats</h3></div><div class="alert warn"><i class="pi pi-exclamation-triangle"></i><div><strong>5 constats : 1 à vérifier en priorité</strong><p>2 à vérifier · 2 informatifs. Vérifiez l'usage réel des packs Diagnostics/Tuning et la conformité contractuelle.</p></div></div></article></div>
-        <div v-else-if="tab==='options'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Options Oracle V$OPTION — disponibilité technique</h3><p>Options payantes détectées et packs Management. Vérification contractuelle requise.</p></div>
-          <div class="table-wrap"><table class="data-table"><thead><tr><th>Option/Pack</th><th>Type</th><th>État</th><th>Commentaire</th></tr></thead><tbody>
-            <tr v-for="o in paidOptions" :key="o"><td><strong>{{o}}</strong></td><td>Option</td><td><span class="badge warn">Présent</span></td><td>À valider contractuellement (V$OPTION)</td></tr>
-            <tr><td><strong>Diagnostics Pack</strong></td><td>Pack</td><td><span class="badge warn">Configuré</span></td><td>Vérifier CONTROL_MANAGEMENT_PACK_ACCESS</td></tr>
-            <tr><td><strong>Tuning Pack</strong></td><td>Pack</td><td><span class="badge warn">Configuré</span></td><td>Dépend Diagnostics Pack</td></tr>
-          </tbody></table></div></article></div>
-        <div v-else-if="tab==='details'" class="tab-pane"><article class="content-card"><div class="card-head row"><div><h3>Détails techniques — composants</h3><p>{{ filteredComps.length }} / {{ compRows.length }} composants</p></div></div>
-          <div class="filter-row"><input v-model="compQ" class="filter-input" placeholder="Rechercher un composant, version, statut..." /></div>
-          <div class="table-wrap"><table class="data-table"><thead><tr><th v-for="h in compHeaders" :key="h">{{h}}</th></tr></thead><tbody><tr v-for="(r,i) in pagedComps" :key="i+r[0]"><td><strong>{{r[0]}}</strong></td><td>{{r[1]}}</td><td><span class="badge" :class="r[2]==='VALID'?'good':'warn'">{{r[2]}}</span></td></tr></tbody></table></div>
-          <div class="pager"><button class="ghost-btn sm" :disabled="compPage<=1" @click="compPage--">Précédent</button><span class="muted">Page {{compPage}} / {{compPages}}</span><button class="ghost-btn sm" :disabled="compPage>=compPages" @click="compPage++">Suivant</button></div>
-          <div class="muted mt12">Source : DBA_REGISTRY / dictionnaire composants. Mode informatif.</div>
-        </article></div>
-        <div v-else-if="tab==='findings'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Constats</h3><p>5 constats : 1 à vérifier en priorité · 2 à vérifier · 2 informatifs</p></div>
-          <div class="tip-box mb12">Liste des constats techniques identifiés par l'analyse licence. Chaque constat est accompagné d'une recommandation prudente. Ces constats sont des observations techniques, pas des verdicts contractuels.</div>
-          <div class="list"><div class="list-item" v-for="c in constats" :key="c.title"><div><strong>{{c.title}}</strong><p class="muted">{{c.desc}}</p><small class="muted">{{c.type}}</small></div><span class="badge" :class="c.sev==='Info'?'info':'warn'">{{c.sev}}</span></div></div>
-        </article></div>
-        <div v-else class="tab-pane"><SupervisionHelpGuide domain="licences" title="Guide des Licences Oracle" /></div></div>
-    </section>
   </SupervisionDetailShell>
 </template>
 <style scoped>

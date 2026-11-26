@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import ProgressBar from 'primevue/progressbar'
 import Message from 'primevue/message'
 import { getTarget } from '@/services/api/endpoints/targets'
+import { collectTargetMonitoring } from '@/services/api/endpoints/monitoring'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -15,9 +16,22 @@ const targetName = ref('')
 const error = ref('')
 const phase = ref<'collecting' | 'processing' | 'error'>('collecting')
 
-async function wait(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
+const ALLOWED_NEXT_ROUTES = new Set([
+  'supervision-overview', 'supervision-performance', 'supervision-capacity', 'supervision-processes',
+  'supervision-logging', 'supervision-waits', 'supervision-locks', 'supervision-jobs', 'supervision-files',
+  'supervision-objects', 'supervision-backups', 'supervision-oracle-alerts', 'supervision-security',
+  'supervision-licences', 'supervision-recommendations',
+])
+const nextRoute = computed(() => {
+  const raw = String(route.query.next || 'supervision-overview')
+  return ALLOWED_NEXT_ROUTES.has(raw) ? raw : 'supervision-overview'
+})
+
+const COLLECTION_DOMAINS = [
+  'connectivity', 'instance', 'capacity', 'sessions', 'waits', 'jobs', 'locks',
+  'storage', 'backup', 'alerts', 'objects', 'security', 'licenses',
+  'performance', 'logging', 'recommendations',
+]
 
 async function run() {
   error.value = ''
@@ -25,12 +39,17 @@ async function run() {
   try {
     if (!targetId) throw new Error(t('supervisionOverview.collect.missingTarget'))
 
-    // Simulation temporaire: la collecte Oracle complète n'est pas encore branchée.
     getTarget(targetId).then((tgt) => { targetName.value = tgt.name }).catch(() => {})
-    await wait(1800)
+    const result = await collectTargetMonitoring(targetId, { domains: COLLECTION_DOMAINS, timeout_seconds: 20 })
     phase.value = 'processing'
-    await wait(1200)
-    await router.replace({ name: 'supervision-overview', params: { targetId } })
+
+    const status = String(result?.status || '')
+    if (status === 'failed' || status === 'not_found' || status === 'not_configured') {
+      const first = (result?.errors || [])[0] as any
+      throw new Error(first?.message || t('common.error'))
+    }
+
+    await router.replace({ name: nextRoute.value, params: { targetId }, query: { collected: '1' } })
   } catch (e) {
     phase.value = 'error'
     error.value = e instanceof Error ? e.message : t('common.error')

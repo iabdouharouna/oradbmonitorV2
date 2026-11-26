@@ -304,6 +304,9 @@ class LatestTargetState(BaseSchema):
     score: float | int | None = Field(default=None)
     score_label: str | None = Field(default="—")
     latest_snapshot: MonitoringSnapshotItem | dict[str, Any] | None = Field(default=None)
+    latest_by_domain: dict[str, Any] | None = Field(default=None, description="Latest snapshot per collector domain (instance/capacity/sessions/waits/...).")
+    overview: dict[str, Any] | None = Field(default=None, description="Deynao-shaped derived overview payload.")
+    performance: dict[str, Any] | None = None
     reachable: bool | None = Field(default=None)
     status_source: str | None = Field(default="inventory")
     freshness_note: str | None = Field(default=None)
