@@ -1,97 +1,482 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import Dialog from 'primevue/dialog'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
+import SupervisionProcessesScoreDialog from './SupervisionProcessesScoreDialog.vue'
+import SupervisionProcessesOverview from './SupervisionProcessesOverview.vue'
+import SupervisionProcessesSystem from './SupervisionProcessesSystem.vue'
+import SupervisionProcessesUser from './SupervisionProcessesUser.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
+import {
+  ESSENTIAL_PROCESSES,
+  essentialPresentCount,
+  isEssentialProcess,
+  totalProcessMemoryMb,
+  type ProcessRow
+} from '@/utils/processFormat'
 
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, sessionsData, domainSnapshot, dbVersion, uptimeLabel } = d
-type Tab = 'overview'|'system'|'user'|'help'
+const {
+  t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab,
+  lastCheck, fmtRelative, envLabel, load, refresh, goNav, sessionsData,
+  domainSnapshot, dbVersion, uptimeLabel, overviewData
+} = d
+
+type Tab = 'overview' | 'system' | 'user' | 'help'
 const tab = ref<Tab>('overview')
-const detail = ref<any|null>(null)
 
 const snap = computed(() => domainSnapshot('sessions'))
 const hasReal = computed(() => snap.value?.status === 'success' && !!sessionsData.value)
-const summary = computed(() => (sessionsData.value?.summary as any) || {})
-const activeSessions = computed(() => ((sessionsData.value?.active_sessions as any[]) || []).map(r => ({
-  sid: r.sid, serial: r.serial ?? r['serial#'], username: r.username || '—', status: r.status || '—',
-  osuser: r.osuser || '—', machine: r.machine || '—', program: r.program || '—', module: r.module || '—',
-  sql_id: r.sql_id || '—', event: r.event || '—', wait_class: r.wait_class || '—', seconds_in_wait: r.seconds_in_wait ?? '—', logon_time: r.logon_time || '—'
-})))
+const summary = computed(() => (sessionsData.value?.summary as Record<string, any>) || {})
+const activeSessions = computed(() =>
+  ((sessionsData.value?.active_sessions as any[]) || []).map((r) => ({
+    sid: r.sid,
+    serial: r.serial ?? r['serial#'],
+    username: r.username || '—',
+    status: r.status || '—',
+    osuser: r.osuser || '—',
+    machine: r.machine || '—',
+    program: r.program || '—',
+    module: r.module || '—',
+    sql_id: r.sql_id || '—',
+    event: r.event || '—',
+    wait_class: r.wait_class || '—',
+    seconds_in_wait: r.seconds_in_wait ?? '—',
+    logon_time: r.logon_time || '—'
+  }))
+)
 const total = computed(() => Number(summary.value.total_sessions ?? 0))
 const active = computed(() => Number(summary.value.active_sessions ?? 0))
-const inactive = computed(() => Number(summary.value.inactive_sessions ?? 0))
-const blocked = computed(() => Number(summary.value.blocked_sessions ?? 0))
+
+// Background processes (collector: sessions payload → background_processes).
+const systemProcesses = computed(
+  () => ((sessionsData.value?.background_processes as ProcessRow[] | undefined) ?? [])
+)
+const systemSummary = computed(() => {
+  const rows = systemProcesses.value
+  const memoryMb = totalProcessMemoryMb(rows)
+  return {
+    count: rows.length,
+    memoryMb,
+    avgMb: rows.length ? memoryMb / rows.length : 0,
+    essential: essentialPresentCount(rows),
+    essentialTotal: ESSENTIAL_PROCESSES.length
+  }
+})
+const essentialPresent = computed(() =>
+  systemProcesses.value.filter((p) => isEssentialProcess(p.name)).map((p) => p.name)
+)
+
+// Page-level KPI grid (maquette: hero → KPI2×2 → tabs).
+const slotsMax = computed(() => Number(summary.value.max_processes ?? 0))
+const slotsUsed = computed(() => systemSummary.value.count + total.value)
+const slotsPct = computed(() => (slotsMax.value > 0 ? (slotsUsed.value / slotsMax.value) * 100 : 0))
+const pgaTargetMb = computed(() => {
+  const bytes = Number(summary.value.pga_aggregate_target ?? 0)
+  return bytes > 0 ? bytes / 1048576 : 0
+})
+const memPct = computed(() =>
+  pgaTargetMb.value > 0 ? (systemSummary.value.memoryMb / pgaTargetMb.value) * 100 : 0
+)
+const userTotal = computed(() => total.value)
+
+function slotsBadge(pct: number): { label: string; tone: string } {
+  if (pct <= 70) return { label: 'Optimal', tone: 'good' }
+  if (pct < 90) return { label: 'Attention', tone: 'warn' }
+  return { label: 'Critique', tone: 'crit' }
+}
+function memBadge(pct: number): { label: string; tone: string } {
+  if (pct <= 100) return { label: 'Optimal', tone: 'good' }
+  if (pct < 150) return { label: 'Attention', tone: 'warn' }
+  return { label: 'Critique', tone: 'crit' }
+}
+const slots = computed(() => slotsBadge(slotsPct.value))
+const mem = computed(() => memBadge(memPct.value))
+const essBadge = computed(() =>
+  systemSummary.value.essential === systemSummary.value.essentialTotal
+    ? { label: 'Opérationnel', tone: 'good' }
+    : { label: 'Attention', tone: 'warn' }
+)
+
+// Score des Processus (score_domains, libellé « Processus »).
+const processScore = computed(() => {
+  const rows = (overviewData.value?.score_domains ?? []) as Array<Record<string, any>>
+  const row = rows.find((r) => r?.name === 'Processus')
+  const score = row?.score
+  return typeof score === 'number' && Number.isFinite(score) ? score : null
+})
+// Deynao score bands (same as the capacity hero).
+const scoreTone = computed(() => {
+  const s = processScore.value
+  if (s == null) return 'slate'
+  return s >= 80 ? 'good' : s >= 60 ? 'warn' : s >= 40 ? 'orange' : 'crit'
+})
+
+// Hover card status (bundle: score_modal.status + score_unavailable_label).
+const hoverStatus = computed(() => {
+  const s = processScore.value
+  if (s == null) return { label: 'Indisponible', tone: 'slate', icon: 'pi-info-circle' }
+  if (s >= 80) return { label: 'Excellent', tone: 'green', icon: 'pi-check-circle' }
+  if (s >= 60) return { label: 'Bon', tone: 'yellow', icon: 'pi-check-circle' }
+  if (s >= 40) return { label: 'Attention', tone: 'orange', icon: 'pi-exclamation-triangle' }
+  return { label: 'Critique', tone: 'red', icon: 'pi-exclamation-triangle' }
+})
+
+// Décomposition du score (bundle: tooltip_breakdown) — details renvoyés par
+// score_processes (parity.py) : critical_processes / availability / memory_efficiency.
+const STATUS_TONE: Record<string, string> = {
+  excellent: 'green', good: 'yellow', warning: 'orange', critical: 'red', neutral: 'slate'
+}
+function statusTone(status: string): string {
+  return STATUS_TONE[status] ?? 'slate'
+}
+interface BreakdownRow {
+  key: string
+  label: string
+  icon: string
+  measured: boolean
+  score: number | null
+  maxScore: number | null
+  status: string
+}
+const processBreakdown = computed<BreakdownRow[]>(() => {
+  const domain = (overviewData.value?.domains?.processes ?? null) as Record<string, any> | null
+  const details = (domain?.details ?? null) as Record<string, any> | null
+  if (!details || typeof details !== 'object') return []
+  const defs = [
+    { key: 'critical_processes', label: 'Processus essentiels', icon: 'pi-shield' },
+    { key: 'availability', label: 'Slots processus', icon: 'pi-gauge' },
+    { key: 'memory_efficiency', label: 'Mémoire PGA', icon: 'pi-microchip' }
+  ]
+  return defs
+    .filter((def) => details[def.key] != null)
+    .map((def) => {
+      const comp = details[def.key] as Record<string, any>
+      const measured = comp.measured !== false && typeof comp.score === 'number'
+      return {
+        ...def,
+        measured,
+        score: measured ? Number(comp.score) : null,
+        maxScore: measured ? Number(comp.max_score) : null,
+        status: measured ? String(comp.status ?? 'neutral') : 'neutral'
+      }
+    })
+})
+
+const scoreVisible = ref(false)
+
+const tabs = [
+  { id: 'overview' as Tab, l: "Vue d'ensemble", i: 'pi-chart-pie' },
+  { id: 'system' as Tab, l: 'Processus système', i: 'pi-server' },
+  { id: 'user' as Tab, l: 'Processus utilisateur', i: 'pi-users' },
+  { id: 'help' as Tab, l: 'Aide', i: 'pi-book' }
+]
 </script>
+
 <template>
-  <SupervisionDetailShell active-id="processus" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
-    @load="load" @refresh="refresh(['connectivity','instance','sessions'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Processus / Sessions Oracle</h2><p class="intro-sub">Monitoring des sessions actives depuis V$SESSION</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Sessions actives</div><div class="sb-value">{{ hasReal ? active : '—' }}</div></div></div></section>
-
-    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données sessions non collectées</strong><p>Lancez une actualisation pour collecter les sessions réelles. {{ snap?.error ? `Dernière erreur: ${String((snap.error as any).message || snap.error)}` : '' }}</p></div></div>
-
-    <section class="kpi-cards-wrap"><div class="kpi-cards">
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Total sessions</div><span class="kpi-tag good">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? total : '—' }}</div><div class="kpi-icon-box green"><i class="pi pi-server"></i></div></div><div class="kpi-sub">V$SESSION</div></article>
-      <article class="kpi-card tone-green"><div class="kpi-top"><div class="kpi-label">Sessions actives</div><span class="kpi-tag good">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? active : '—' }}</div><div class="kpi-icon-box green"><i class="pi pi-bolt"></i></div></div><div class="kpi-sub">status=ACTIVE</div></article>
-      <article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Sessions inactives</div><span class="kpi-tag info">Réel</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? inactive : '—' }}</div><div class="kpi-icon-box slate"><i class="pi pi-moon"></i></div></div><div class="kpi-sub">status=INACTIVE</div></article>
-      <article class="kpi-card" :class="blocked>0?'tone-amber':'tone-green'"><div class="kpi-top"><div class="kpi-label">Sessions bloquées</div><span class="kpi-tag" :class="blocked>0?'warn':'good'">{{ blocked>0?'Attention':'OK' }}</span></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? blocked : '—' }}</div><div class="kpi-icon-box" :class="blocked>0?'amber':'green'"><i class="pi pi-lock"></i></div></div><div class="kpi-sub">blocking_session IS NOT NULL</div></article>
-    </div></section>
-
-    <section class="perf-tabs panel">
-      <div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'user',l:'Sessions actives',i:'pi-users'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div>
-      <div class="tab-content">
-        <div v-if="tab==='overview'" class="tab-pane">
-          <article class="content-card"><div class="card-head"><h3>Résumé sessions</h3><p>Source: V$SESSION (dernière collecte)</p></div>
-            <div v-if="hasReal" class="kv-grid two">
-              <div class="kv"><span>Total sessions</span><strong>{{ total }}</strong></div>
-              <div class="kv"><span>Sessions actives</span><strong>{{ active }}</strong></div>
-              <div class="kv"><span>Sessions inactives</span><strong>{{ inactive }}</strong></div>
-              <div class="kv"><span>Background sessions</span><strong>{{ summary.background_sessions ?? '—' }}</strong></div>
-              <div class="kv"><span>Sessions bloquées</span><strong>{{ blocked }}</strong></div>
-              <div class="kv"><span>Collecté le</span><strong>{{ fmtRelative(snap?.collected_at as string) }}</strong></div>
+  <SupervisionDetailShell
+    active-id="processus"
+    :target="target"
+    :latest="latest"
+    :ui="ui"
+    :t="t"
+    :refreshing="refreshing"
+    :score-dialog-visible="scoreDialogVisible"
+    :score-hover="scoreHover"
+    :score-tab="scoreTab"
+    :fmt-relative="fmtRelative"
+    :env-label="envLabel"
+    :last-check="lastCheck"
+    :db-version="dbVersion"
+    :uptime-label="uptimeLabel"
+    @load="load"
+    @refresh="refresh(['connectivity', 'instance', 'sessions'])"
+    @go-nav="goNav($event)"
+    @back="d.router.push({ name: 'supervision' })"
+    @update:score-dialog-visible="scoreDialogVisible = $event"
+    @update:score-hover="scoreHover = $event"
+    @update:score-tab="scoreTab = $event"
+  >
+    <!-- Hero card (maquette 04_supervision_view) : title row + KPI grid inside -->
+    <section class="proc-hero">
+      <div class="ph-strip" :class="`t-${scoreTone}`"></div>
+      <div class="ph-body">
+        <div class="ph-head">
+          <div class="ph-head-text">
+            <h2 class="ph-title"><i class="pi pi-database" aria-hidden="true"></i>Processus Oracle</h2>
+            <p class="ph-sub">Monitoring et analyse des processus Oracle</p>
+          </div>
+          <div class="ph-actions">
+            <div class="ph-score-wrap">
+              <button type="button" class="ph-score" aria-label="Score des Processus — voir le détail" @click="scoreVisible = true">
+                <span class="ph-score-label">Score des Processus<i class="pi pi-question-circle" aria-hidden="true"></i></span>
+                <span class="ph-score-value" :class="`t-${scoreTone}`">{{ processScore != null ? `${processScore}%` : '—' }}</span>
+              </button>
+              <!-- Hover tooltip (bundle: score_tooltip card, openDelay 200 ms) -->
+              <div class="ph-score-hover" role="tooltip">
+                <div class="psh-head">
+                  <div class="psh-score-block">
+                    <div class="psh-score-row">
+                      <span class="psh-score" :class="`t-${hoverStatus.tone}`">{{ processScore != null ? `${processScore}%` : '—' }}</span>
+                      <i class="pi" :class="[hoverStatus.icon, `t-${hoverStatus.tone}`]" :aria-label="hoverStatus.label"></i>
+                    </div>
+                    <p class="psh-label">Score Processus</p>
+                  </div>
+                  <span class="psh-pill" :class="`t-${hoverStatus.tone}`">{{ hoverStatus.label }}</span>
+                </div>
+                <p class="psh-explain">
+                  Ce score évalue la santé de vos processus Oracle selon trois critères : présence des
+                  processus essentiels, utilisation des slots et efficacité mémoire PGA.
+                </p>
+                <div v-if="processBreakdown.length" class="psh-breakdown">
+                  <p class="psh-bd-title">Décomposition</p>
+                  <div v-for="row in processBreakdown" :key="row.key" class="psh-bd-row">
+                    <span class="psh-bd-label">
+                      <i class="pi" :class="[row.icon, `t-${statusTone(row.status)}`]" aria-hidden="true"></i>
+                      {{ row.label }}
+                    </span>
+                    <strong v-if="row.measured" :class="`t-${statusTone(row.status)}`">
+                      {{ row.score }}/{{ row.maxScore }}
+                    </strong>
+                    <strong v-else class="t-slate">Non mesuré</strong>
+                  </div>
+                </div>
+                <div class="psh-divider"></div>
+                <button type="button" class="psh-learn" @click="scoreVisible = true">
+                  <i class="pi pi-question-circle" aria-hidden="true"></i>
+                  <span>Comment est-il calculé ?</span>
+                </button>
+                <p class="psh-note">Score recalculé à chaque actualisation</p>
+              </div>
             </div>
-            <div v-else class="muted">Aucune donnée collectée.</div>
-          </article>
+            <button type="button" class="ph-icon green" title="Exporter les données des processus en CSV" disabled>
+              <i class="pi pi-file-excel" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="ph-icon red" title="Générer un rapport PDF des processus" disabled>
+              <i class="pi pi-file-pdf" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="ph-icon" title="Actualiser les données des processus" :disabled="refreshing" @click="refresh(['connectivity', 'instance', 'sessions'])">
+              <i class="pi pi-refresh" :class="{ 'pi-spin': refreshing }" aria-hidden="true"></i>
+            </button>
+          </div>
         </div>
-        <div v-else-if="tab==='user'" class="tab-pane">
-          <article class="content-card"><div class="card-head row"><div><h3>Sessions actives</h3><p>{{ activeSessions.length }} ligne(s) retournée(s)</p></div></div>
-            <div v-if="!hasReal" class="muted">Aucune donnée collectée.</div>
-            <div v-else-if="activeSessions.length===0" class="empty-panel"><i class="pi pi-check-circle"></i><p>Aucune session utilisateur active détectée.</p></div>
-            <div v-else class="table-wrap"><table class="data-table"><thead><tr><th>SID</th><th>User</th><th>Status</th><th>Program</th><th>Machine</th><th>SQL ID</th><th>Event</th><th>Wait</th><th></th></tr></thead><tbody>
-              <tr v-for="s in activeSessions" :key="String(s.sid)+'-'+String(s.serial)"><td>{{ s.sid }}</td><td>{{ s.username }}</td><td><span class="badge good">{{ s.status }}</span></td><td>{{ s.program }}</td><td>{{ s.machine }}</td><td>{{ s.sql_id }}</td><td>{{ s.event }}</td><td>{{ s.wait_class }}</td><td><button class="ghost-btn sm" @click="detail=s">Voir</button></td></tr>
-            </tbody></table></div>
-          </article>
+        <!-- KPI grid inside the hero card (maquette: p-6 → grid-cols-2 gap-4) -->
+        <section v-if="hasReal" class="kpi-grid">
+      <article class="kpi-card" :class="`tone-${slots.tone}`">
+        <div class="kpi-top">
+          <span class="kpi-label">Slots processus</span>
+          <span class="kpi-chip" :class="`tone-${slots.tone}`">{{ slots.label }}</span>
         </div>
-        <div v-else class="tab-pane"><SupervisionHelpGuide domain="processes" title="Guide des Processus Oracle" /></div>
+        <p class="kpi-value" :class="`tone-${slots.tone}`">{{ slotsUsed }}/{{ slotsMax || '—' }}</p>
+        <p class="kpi-sub">{{ slotsMax > 0 ? `${Math.round(slotsPct * 10) / 10}% utilisé` : '—' }}</p>
+      </article>
+      <article class="kpi-card" :class="`tone-${essBadge.tone}`">
+        <div class="kpi-top">
+          <span class="kpi-label">Processus essentiels</span>
+          <span class="kpi-chip" :class="`tone-${essBadge.tone}`">{{ essBadge.label }}</span>
+        </div>
+        <p class="kpi-value" :class="`tone-${essBadge.tone}`">{{ systemSummary.essential }}/{{ systemSummary.essentialTotal }}</p>
+        <p class="kpi-sub">{{ ESSENTIAL_PROCESSES.join(', ') }}</p>
+      </article>
+      <article class="kpi-card" :class="`tone-${mem.tone}`">
+        <div class="kpi-top">
+          <span class="kpi-label">Empreinte mémoire</span>
+          <span class="kpi-chip" :class="`tone-${mem.tone}`">{{ mem.label }}</span>
+        </div>
+        <p class="kpi-value" :class="`tone-${mem.tone}`">{{ Math.round(systemSummary.memoryMb) }} MB</p>
+        <p class="kpi-sub">
+          {{ pgaTargetMb > 0
+            ? `${Math.round(memPct * 10) / 10}% de PGA_AGGREGATE_TARGET (${Math.round(pgaTargetMb)} MB)`
+            : 'PGA_AGGREGATE_TARGET —' }}
+        </p>
+      </article>
+      <article class="kpi-card" :class="userTotal > 0 ? 'tone-good' : 'tone-neutral'">
+        <div class="kpi-top">
+          <span class="kpi-label">Processus utilisateur</span>
+          <span class="kpi-chip" :class="userTotal > 0 ? 'tone-good' : 'tone-neutral'">
+            {{ userTotal > 0 ? `${userTotal} connecté(s)` : 'Aucun' }}
+          </span>
+        </div>
+        <p class="kpi-value" :class="userTotal > 0 ? 'tone-good' : 'tone-neutral'">{{ userTotal }}</p>
+        <p class="kpi-sub">
+          {{ userTotal > 0 ? `${userTotal} session(s) applicative(s) connectée(s)` : 'Aucun processus utilisateur connecté' }}
+        </p>
+      </article>
+        </section>
       </div>
     </section>
-    <Dialog v-model:visible="detail" modal header="Détail session" :style="{width:'min(720px,94vw)'}"><div v-if="detail" class="detail-dialog"><div class="kv-grid two"><div class="kv" v-for="k in ['sid','serial','username','status','osuser','machine','program','module','sql_id','event','wait_class','seconds_in_wait','logon_time']" :key="k"><span>{{k}}</span><strong>{{ detail[k] ?? '—' }}</strong></div></div></div></Dialog>
+
+    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem">
+      <i class="pi pi-info-circle"></i>
+      <div>
+        <strong>Données sessions non collectées</strong>
+        <p>Lancez une actualisation pour collecter les sessions réelles. {{ snap?.error ? `Dernière erreur: ${String((snap.error as any).message || snap.error)}` : '' }}</p>
+      </div>
+    </div>
+
+    <section class="perf-tabs panel">
+      <div class="tab-bar" role="tablist">
+        <button
+          v-for="x in tabs"
+          :key="x.id"
+          type="button"
+          :class="['tab-btn', { active: tab === x.id }]"
+          @click="tab = x.id"
+        >
+          <i class="pi tab-ico" :class="x.i"></i><span>{{ x.l }}</span>
+        </button>
+      </div>
+      <div class="tab-content">
+        <SupervisionProcessesOverview
+          v-if="tab === 'overview'"
+          :has-real="hasReal"
+          :system-summary="systemSummary"
+          :user-count="active"
+          :score="processScore"
+          :essential-present="essentialPresent"
+          @goto="tab = $event"
+        />
+        <SupervisionProcessesSystem
+          v-else-if="tab === 'system'"
+          :has-real="hasReal"
+          :processes="systemProcesses"
+          :summary="systemSummary"
+        />
+        <SupervisionProcessesUser
+          v-else-if="tab === 'user'"
+          :has-real="hasReal"
+          :summary="summary"
+          :sessions="activeSessions"
+        />
+        <div v-else class="tab-pane">
+          <SupervisionHelpGuide domain="processes" title="Guide des Processus Oracle" />
+        </div>
+      </div>
+    </section>
+
+    <SupervisionProcessesScoreDialog
+      v-model:visible="scoreVisible"
+      :score="processScore"
+    />
   </SupervisionDetailShell>
 </template>
+
 <style scoped>
-.panel,.content-card{background:#fff;border:1px solid #e5e7eb;border-radius:.625rem;box-shadow:0 1px 2px rgba(15,23,42,.03)}
-.page-intro{padding:1.5rem 1.75rem 1.25rem;display:flex;justify-content:space-between;gap:1.5rem;align-items:flex-start;border-bottom:0;border-radius:.625rem .625rem 0 0;position:relative}
-.page-intro::before{content:"";position:absolute;left:0;right:0;top:0;height:8px;background:linear-gradient(90deg,#60a5fa,#3b82f6);border-radius:.625rem .625rem 0 0}
-.intro-title{margin:0;font-size:2rem;color:#111827;font-weight:800;letter-spacing:-.02em}.intro-sub{margin:.45rem 0 0;color:#4b5563}.intro-right{display:flex;align-items:center;gap:.75rem}.score-badge{text-align:right}.sb-label{font-size:.9rem;color:#6b7280}.sb-value{font-size:3rem;font-weight:800;color:#16a34a;line-height:1}
-.kpi-cards-wrap{margin-bottom:1rem}.kpi-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem;padding:0 1.5rem 1.5rem;background:#fff;border:1px solid #e5e7eb;border-top:0;border-radius:0 0 .625rem .625rem}
-.kpi-card{border:1px solid #dbe3ea;border-radius:.75rem;padding:1rem;background:#f8fafc;min-height:140px}.kpi-card.tone-green{background:linear-gradient(180deg,#f3fbf5,#eaf7ee);border-color:#cfe3d2}.kpi-card.tone-slate{background:linear-gradient(180deg,#f8fafc,#eef2f6);border-color:#dbe3ea}
-.kpi-top{display:flex;justify-content:space-between;gap:.5rem;margin-bottom:.35rem}.kpi-label{font-size:.95rem;color:#4b5563}.kpi-tag{padding:.2rem .55rem;border-radius:.3rem;font-size:.72rem;font-weight:600}.kpi-tag.good{background:rgba(255,255,255,.75);color:#15803d}.kpi-tag.info{background:rgba(255,255,255,.75);color:#475569}
-.kpi-main-row{display:flex;justify-content:space-between;gap:.75rem}.kpi-value{font-size:2rem;font-weight:700;color:#111827;line-height:1.05;margin-bottom:.35rem}.kpi-value.sm{font-size:1.7rem}.kpi-icon-box{width:42px;height:42px;display:grid;place-items:center}.kpi-icon-box i{font-size:1.5rem}.kpi-icon-box.green{color:#22c55e}.kpi-icon-box.slate{color:#64748b}.kpi-sub{font-size:.82rem;color:#6b7280}
-.perf-tabs{overflow:hidden}.tab-bar{display:flex;border-bottom:1px solid #e5e7eb;background:#f8fafc;overflow-x:auto;padding:0 .5rem}.tab-btn{border:0;background:transparent;padding:1rem 1.2rem;font-size:1rem;color:#4b5563;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;display:inline-flex;align-items:center;gap:.45rem}.tab-btn.active{color:#ea580c;background:#fff;border-bottom-color:#ea580c}.tab-ico{font-size:.95rem;color:#9ca3af}.tab-btn.active .tab-ico{color:#ea580c}.tab-content{padding:1.5rem}
-.alert{display:flex;gap:.75rem;padding:1rem;border-radius:.65rem;border:1px solid;margin-bottom:1rem}.alert.ok{background:#f0fdf4;border-color:#bbf7d0;color:#166534}.alert.info{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}.alert p{margin:.2rem 0 0;font-size:.86rem}
-.two-col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.content-card{padding:1.5rem}.card-head{margin-bottom:1rem}.card-head.row{display:flex;justify-content:space-between;gap:1rem;align-items:center}.card-head h3{margin:0;font-size:1.2rem;color:#111827}.card-head p{margin:.35rem 0 0;color:#6b7280;font-size:.84rem}
-.list{display:flex;flex-direction:column;gap:.75rem}.list-item{padding:.85rem;border:1px solid #edf2f7;border-radius:.55rem;background:#f9fafb}.list-item strong{display:block;color:#111827}.list-item p,.muted{margin:.15rem 0 0;color:#6b7280;font-size:.82rem}.mb16{margin-bottom:1rem}.mt16{margin-top:1rem}.mt12{margin-top:.75rem}
-.big-stat{display:flex;align-items:baseline;gap:.5rem}.big-stat strong{font-size:2rem;color:#111827}.big-stat span{color:#6b7280;font-size:.85rem}.divider{height:1px;background:#edf2f7;margin:1rem 0}.sub-title{margin:1rem 0 .65rem;font-size:.88rem;color:#374151;font-weight:700}
-.essential-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.75rem}.essential{padding:.85rem;border:1px solid #d1fae5;background:#f0fdf4;border-radius:.6rem;display:flex;gap:.65rem}.e-ico{width:28px;height:28px;border-radius:999px;background:#22c55e;color:#fff;display:grid;place-items:center;flex-shrink:0;font-size:.75rem}.essential strong{display:block;font-size:.9rem;color:#166534}.essential span{font-size:.75rem;color:#4b5563}
-.table-wrap{overflow:auto}.data-table{width:100%;border-collapse:collapse;font-size:.86rem}.data-table th,.data-table td{padding:.8rem .65rem;border-bottom:1px solid #edf2f7;text-align:left;vertical-align:top}.data-table th{font-size:.75rem;color:#6b7280;text-transform:uppercase;background:#f9fafb}
-.proc-name{display:flex;align-items:center;gap:.45rem;margin-bottom:.25rem}.proc-desc{margin:0;color:#6b7280;font-size:.78rem;line-height:1.45;max-width:520px}.badge{display:inline-flex;padding:.15rem .5rem;border-radius:999px;font-size:.72rem;font-weight:700}.badge.good{background:#ecfdf5;color:#15803d}.badge.info{background:#eff6ff;color:#2563eb}
-.ghost-btn{display:inline-flex;align-items:center;gap:.5rem;height:34px;padding:0 .75rem;border:1px solid #d1d5db;background:#fff;color:#374151;border-radius:.5rem;font-size:.82rem;font-weight:600}.head-controls{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;justify-content:flex-end}.toggle{display:inline-flex;align-items:center;gap:.45rem;font-size:.82rem;color:#4b5563}.table-foot{margin-top:.75rem;font-size:.78rem;color:#6b7280}
-.empty-big{text-align:center;padding:2rem 1rem}.empty-big i{font-size:2.5rem;color:#9ca3af}.empty-big h3{margin:.75rem 0 .5rem;color:#374151}.empty-big p{max-width:760px;margin:0 auto;color:#6b7280;line-height:1.6}.bullets{margin:.5rem 0 1rem;padding-left:1.2rem;color:#4b5563;line-height:1.7}.info-strip{display:flex;gap:1rem;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:1rem;background:#f9fafb;border:1px solid #e5e7eb;border-radius:.6rem;font-size:.84rem;color:#4b5563}
-.guide-toc{background:#f8fafc;border:1px solid #e5e7eb;border-radius:.65rem;padding:1rem;margin-bottom:1.25rem}.toc-title{font-size:.84rem;font-weight:700;color:#475569;margin-bottom:.75rem}.toc-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.toc-item{display:flex;align-items:center;gap:.5rem;padding:.55rem .65rem;border-radius:.45rem;color:#334155;text-decoration:none;font-size:.82rem;background:#fff;border:1px solid #e5e7eb}.toc-item span{width:22px;height:22px;border-radius:999px;background:#fff7ed;color:#ea580c;font-size:.72rem;font-weight:800;display:grid;place-items:center}
-.gsec{border:1px solid #e5e7eb;border-radius:.65rem;overflow:hidden}.gsec-head{display:flex;align-items:center;gap:.65rem;padding:.9rem 1rem;background:#f9fafb;border-bottom:1px solid #e5e7eb}.gnum{width:28px;height:28px;border-radius:999px;background:#ea580c;color:#fff;font-size:.8rem;font-weight:800;display:grid;place-items:center}.gsec-head h4{margin:0;font-size:1rem;color:#1f2937;flex:1}.glevel{font-size:.68rem;font-weight:700;padding:.2rem .55rem;border-radius:999px}.glevel.beg{background:#ecfdf5;color:#15803d}.gbody{padding:1rem}.glossary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}.gterm{padding:.75rem;border:1px solid #e5e7eb;border-radius:.5rem;background:#f9fafb}.gterm dt{font-weight:700;color:#1f2937;font-size:.84rem;margin-bottom:.2rem}.gterm dd{margin:0;color:#6b7280;font-size:.8rem;line-height:1.5}
-.kv-grid{display:grid;gap:.75rem}.kv-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}.kv{padding:.7rem .75rem;background:#f9fafb;border:1px solid #f3f4f6;border-radius:.5rem}.kv span{display:block;font-size:.73rem;color:#6b7280;margin-bottom:.2rem}.kv strong{font-size:.88rem;color:#111827}
-@media (max-width:1200px){.kpi-cards,.essential-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:900px){.two-col,.toc-grid,.glossary{grid-template-columns:1fr}}
-@media (max-width:640px){.kpi-cards,.kv-grid.two{grid-template-columns:1fr}.page-intro{flex-direction:column}.intro-right{justify-content:flex-start}.score-badge{text-align:left}}
+.panel{background:#fff;border:1px solid #e5e7eb;border-radius:.625rem;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+/* Hero card (maquette 04_supervision_view) — overflow:visible pour ne pas
+   couper le tooltip de score (Deynao rend le tooltip en portal) */
+.proc-hero{background:#fff;border:1px solid #e5e7eb;border-radius:.75rem;box-shadow:0 4px 10px rgba(15,23,42,.08);margin-bottom:1.5rem;position:relative;transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}.proc-hero.proc-hero:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
+.ph-strip{height:.5rem;transition:background .2s;border-radius:.75rem .75rem 0 0}
+.ph-strip.t-good{background:linear-gradient(to right,#4ade80,#16a34a)}
+.ph-strip.t-warn{background:linear-gradient(to right,#facc15,#ca8a04)}
+.ph-strip.t-orange{background:linear-gradient(to right,#fb923c,#ea580c)}
+.ph-strip.t-crit{background:linear-gradient(to right,#f87171,#dc2626)}
+.ph-strip.t-slate{background:linear-gradient(to right,#94a3b8,#64748b)}
+.ph-body{padding:1.5rem}
+.ph-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1.5rem;flex-wrap:wrap}
+.ph-head-text{min-width:0}
+.ph-title{margin:0;display:flex;align-items:center;gap:.75rem;font-size:1.875rem;font-weight:700;color:#111827;line-height:1.15}
+.ph-title i{color:#ea580c;font-size:1.75rem}
+.ph-sub{margin:.25rem 0 0;color:#4b5563;font-size:1rem}
+.ph-actions{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+.ph-score{display:flex;flex-direction:column;align-items:flex-end;gap:.25rem;appearance:none;border:0;background:transparent;padding:0;cursor:pointer;transition:opacity .15s}
+.ph-score:hover{opacity:.8}
+.ph-score-label{display:inline-flex;align-items:center;gap:.35rem;font-size:.875rem;color:#6b7280}
+.ph-score-label i{font-size:.75rem;opacity:.6}
+.ph-score-value{font-size:2.25rem;font-weight:700;line-height:1;color:#16a34a}
+.ph-score-value.t-good{color:#16a34a}
+.ph-score-value.t-warn{color:#ca8a04}
+.ph-score-value.t-orange{color:#ea580c}
+.ph-score-value.t-crit{color:#dc2626}
+.ph-score-value.t-slate{color:#64748b}
+.ph-icon{display:grid;place-items:center;width:2.5rem;height:2.5rem;appearance:none;border:1px solid #e5e7eb;background:#fff;border-radius:.5rem;color:#374151;cursor:pointer;transition:all .15s}
+.ph-icon:hover:not(:disabled){background:#f9fafb}
+.ph-icon:disabled{opacity:.4;cursor:not-allowed}
+.ph-icon.green{color:#16a34a;border-color:#bbf7d0}
+.ph-icon.green:hover:not(:disabled){background:#f0fdf4}
+.ph-icon.red{color:#dc2626;border-color:#fecaca}
+.ph-icon.red:hover:not(:disabled){background:#fef2f2}
+/* Score hover tooltip (pattern cap-score-hover, texts du bundle Deynao) */
+.ph-score-wrap{position:relative}
+.ph-score-hover{position:absolute;top:calc(100% + .5rem);right:0;width:18rem;padding:.875rem;background:#fff;border:1px solid #e5e7eb;border-radius:.5rem;box-shadow:0 20px 25px -5px rgba(0,0,0,.1),0 8px 10px -6px rgba(0,0,0,.1);z-index:60;text-align:left;opacity:0;visibility:hidden;transition:opacity .15s ease .2s,visibility .15s ease .2s;pointer-events:none}
+.ph-score-wrap:hover .ph-score-hover{opacity:1;visibility:visible;pointer-events:auto}
+.psh-head{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.625rem}
+.psh-score-block{min-width:0}
+.psh-score-row{display:flex;align-items:center;gap:.5rem}
+.psh-score{font-size:1.5rem;font-weight:700;line-height:1.1}
+.psh-score.t-green{color:#16a34a}.psh-score.t-yellow{color:#ca8a04}.psh-score.t-orange{color:#ea580c}.psh-score.t-red{color:#dc2626}.psh-score.t-slate{color:#64748b}
+.psh-score-row i{font-size:1rem}
+.psh-score-row i.t-green{color:#16a34a}
+.psh-score-row i.t-yellow{color:#ca8a04}
+.psh-score-row i.t-orange{color:#ea580c}
+.psh-score-row i.t-red{color:#dc2626}
+.psh-score-row i.t-slate{color:#64748b}
+.psh-label{margin:.15rem 0 0;font-size:.75rem;color:#6b7280}
+.psh-pill{display:inline-flex;align-items:center;padding:.25rem .625rem;border:1px solid;border-radius:999px;font-size:.75rem;font-weight:500;white-space:nowrap}
+.psh-pill.t-green{background:#f0fdf4;border-color:#bbf7d0;color:#16a34a}
+.psh-pill.t-yellow{background:#fefce8;border-color:#fde047;color:#ca8a04}
+.psh-pill.t-orange{background:#fff7ed;border-color:#fed7aa;color:#ea580c}
+.psh-pill.t-red{background:#fef2f2;border-color:#fecaca;color:#dc2626}
+.psh-pill.t-slate{background:#f8fafc;border-color:#e2e8f0;color:#64748b}
+.psh-explain{margin:0 0 .625rem;font-size:.75rem;color:#374155;line-height:1.5}
+.psh-breakdown{display:flex;flex-direction:column;gap:.375rem;margin-bottom:.75rem}
+.psh-bd-title{margin:0;font-size:.75rem;font-weight:600;color:#4b5563;text-transform:uppercase;letter-spacing:.02em}
+.psh-bd-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;font-size:.75rem}
+.psh-bd-label{display:inline-flex;align-items:center;gap:.375rem;color:#374155}
+.psh-bd-label i{font-size:.875rem}
+.psh-bd-label i.t-green{color:#16a34a}
+.psh-bd-label i.t-yellow{color:#ca8a04}
+.psh-bd-label i.t-orange{color:#ea580c}
+.psh-bd-label i.t-red{color:#dc2626}
+.psh-bd-label i.t-slate{color:#94a3b8}
+.psh-bd-row strong{font-size:.75rem;white-space:nowrap}
+.psh-bd-row strong.t-green{color:#16a34a}
+.psh-bd-row strong.t-yellow{color:#ca8a04}
+.psh-bd-row strong.t-orange{color:#ea580c}
+.psh-bd-row strong.t-red{color:#dc2626}
+.psh-bd-row strong.t-slate{color:#9ca3af}
+.psh-divider{height:1px;background:#e5e7eb;margin:.625rem 0}
+.psh-learn{display:flex;align-items:center;justify-content:center;gap:.5rem;width:100%;padding:.625rem .75rem;border:0;border-radius:.5rem;background:linear-gradient(to right,#f97316,#ea580c);color:#fff;font:inherit;font-size:.8125rem;font-weight:500;cursor:pointer;transition:filter .15s}
+.psh-learn:hover{filter:brightness(.95)}
+.psh-learn i{transition:transform .2s}
+.psh-learn:hover i{transform:rotate(12deg)}
+.psh-note{margin:.5rem 0 0;font-size:.75rem;color:#9ca3af;text-align:center;font-style:italic}
+/* KPI grid inside the hero card (maquette: mb-6 → grid-cols-2 gap-4) */
+.kpi-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1.5rem}
+.kpi-card{padding:1rem;border:1px solid #e5e7eb;border-radius:.75rem;background:#f9fafb;box-shadow:0 1px 2px rgba(15,23,42,.03);transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}
+.kpi-card.tone-good{background:#f0fdf4;border-color:#bbf7d0}
+.kpi-card.tone-warn{background:#fefce8;border-color:#fde047}
+.kpi-card.tone-crit{background:#fef2f2;border-color:#fecaca}
+.kpi-card.tone-neutral{background:#f9fafb;border-color:#e5e7eb}
+.kpi-card.kpi-card:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
+.kpi-top{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.5rem}
+.kpi-label{font-size:.8rem;font-weight:500;color:#4b5563}
+.kpi-chip{font-size:.625rem;font-weight:600;padding:.15rem .5rem;border-radius:.375rem;white-space:nowrap}
+.kpi-chip.tone-good{background:rgba(255,255,255,.7);color:#15803d}
+.kpi-chip.tone-warn{background:rgba(255,255,255,.7);color:#a16207}
+.kpi-chip.tone-crit{background:rgba(255,255,255,.7);color:#b91c1c}
+.kpi-chip.tone-neutral{background:#fff;color:#6b7280;border:1px solid #e5e7eb}
+.kpi-value{margin:0;font-size:1.5rem;font-weight:700;line-height:1.1;color:#16a34a}
+.kpi-value.tone-good{color:#16a34a}
+.kpi-value.tone-warn{color:#ca8a04}
+.kpi-value.tone-crit{color:#dc2626}
+.kpi-value.tone-neutral{color:#6b7280}
+.kpi-sub{margin:.3rem 0 0;font-size:.75rem;color:#6b7280}
+.alert{display:flex;gap:.75rem;padding:1rem;border-radius:.65rem;border:1px solid;margin-bottom:1rem}
+.alert.info{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}
+.alert p{margin:.2rem 0 0;font-size:.86rem}
+.perf-tabs{overflow:hidden;transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}.perf-tabs.perf-tabs:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
+.tab-bar{display:flex;border-bottom:1px solid #e5e7eb;background:#f9fafb;overflow-x:auto}
+.tab-btn{position:relative;flex:1 1 0;justify-content:center;appearance:none;border:0;background:transparent;padding:1rem 1.5rem;font-size:.875rem;font-weight:500;color:#4b5563;cursor:pointer;display:inline-flex;align-items:center;gap:.5rem;white-space:nowrap;transition:background-color .15s}
+.tab-btn::after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;background:transparent;transition:background-color .15s}.tab-btn:hover{color:#111827;background:#f3f4f6}.tab-btn.active{color:#ea580c;font-weight:600;background:#fff;box-shadow:0 1px 2px0 rgba(0,0,0,.1)}.tab-btn.active::after{background:#f97316}
+.tab-ico{font-size:1.1rem;color:#9ca3af}
+.tab-btn.active .tab-ico{color:#ea580c}
+.tab-content{padding:1.5rem}
+.tab-pane{animation:fadeIn .18s ease}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@media (max-width:640px){
+  .ph-head{flex-direction:column}
+  .ph-score{align-items:flex-start}
+  .kpi-grid{grid-template-columns:1fr}
+}
 </style>

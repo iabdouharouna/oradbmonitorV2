@@ -127,6 +127,7 @@ function makePerformanceData(): SupervisionPerformanceData {
       usage: {
         host_cpu_pct: null,
         cpu_usage_per_sec: null,
+        response_time_ms: null,
         db_cpu_ratio: 1.89,
         db_wait_ratio: 98.11,
         no_db_time: false,
@@ -342,7 +343,8 @@ describe('SupervisionPerformance', () => {
     // Assert - explicit unavailable markers, no fabricated values
     expect(overviewText).toContain('Indisponible')
     expect(overviewText).toContain('—')
-    expect(cpuText).toContain('Aucune attente collectée')
+    // Wait classes live inside the advanced block (Deynao couples both sources).
+    expect(cpuText).toContain('Les métriques avancées ne sont pas disponibles pour cette collecte.')
     expect(cpuText).toContain('Aucune donnée CPU disponible')
     expect(cpuText).not.toContain('abc123xyz')
     expect(cpuText).not.toContain('User I/O')

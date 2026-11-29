@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from app.services.oracle.collectors._sql import fetch_all, open_connection, safe_error
+from app.services.oracle.collectors._sql import fetch_one, fetch_all, open_connection, safe_error
 from app.services.oracle.collectors.base import CollectorContext, CollectorResult, OracleCollector
 from app.services.oracle.connection_service import OracleConnectionService
 
@@ -35,10 +35,34 @@ class LicensesCollector(OracleCollector):
                 ORDER BY currently_used DESC, detected_usages DESC, name
             """, max_rows=200)
             options = fetch_all(conn, "SELECT parameter, value FROM v$option ORDER BY parameter", max_rows=200)
+            # Barème Deynao (maquette14 view13) : packs + couverture des sources.
+            pack = fetch_one(conn, """
+                SELECT value AS management_pack_access FROM v$parameter
+                WHERE name = 'control_management_pack_access'
+            """) or {}
+            coverage = 0
+            for probe in (
+                "SELECT version FROM v$instance",
+                "SELECT parameter FROM v$option WHERE ROWNUM = 1",
+                "SELECT name FROM v$parameter WHERE ROWNUM = 1",
+                "SELECT name FROM dba_feature_usage_statistics WHERE ROWNUM = 1",
+                "SELECT banner FROM v$version WHERE ROWNUM = 1",
+                "SELECT username FROM dba_users WHERE ROWNUM = 1",
+                "SELECT value FROM v$nls_parameters WHERE ROWNUM = 1",
+            ):
+                try:
+                    fetch_one(conn, probe)
+                    coverage += 1
+                except Exception:
+                    pass
+            lic_summary = {
+                "management_pack_access": pack.get("management_pack_access"),
+                "coverage_sources": coverage,
+            }
             return CollectorResult(domain="licenses", status="success", collected_at=collected_at,
                                    duration_ms=int((time.perf_counter()-started)*1000),
                                    summary="Licences/options collectées.",
-                                   payload={"features": features, "options": options})
+                                   payload={"features": features, "options": options, "summary": lic_summary})
         except Exception as exc:
             code, msg = safe_error(exc)
             return CollectorResult(domain="licenses", status="failed", collected_at=collected_at,

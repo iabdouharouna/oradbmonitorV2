@@ -36,10 +36,50 @@ class SecurityCollector(OracleCollector):
                     if u.get(k) is not None: u[k] = str(u[k])
             roles = fetch_all(conn, "SELECT role, password_required, authentication_type FROM dba_roles ORDER BY role", max_rows=200)
             syspriv_summary = fetch_one(conn, "SELECT COUNT(*) AS granted_sys_privs FROM dba_sys_privs") or {}
+            # Barème Deynao (maquette13 view13) : defpwd / inactifs / audit / MDP / pouvoir.
+            defpwd = fetch_one(conn, "SELECT COUNT(*) AS n FROM dba_users_with_defpwd") or {}
+            inactive = fetch_one(conn, """
+                SELECT COUNT(*) AS n FROM dba_users u
+                WHERE u.account_status = 'OPEN'
+                  AND NOT EXISTS (SELECT 1 FROM v$session s WHERE s.username = u.username)
+            """) or {}
+            audit = fetch_one(conn, """
+                SELECT MAX(CASE WHEN name = 'audit_trail' THEN value END) AS audit_trail,
+                       MAX(CASE WHEN name = 'audit_sys_operations' THEN value END) AS audit_sysops
+                FROM v$parameter WHERE name IN ('audit_trail', 'audit_sys_operations')
+            """) or {}
+            profile = fetch_one(conn, """
+                SELECT MAX(CASE WHEN resource_name = 'VERIFY_FUNCTION' THEN limit END) AS verify_function,
+                       MAX(CASE WHEN resource_name = 'PASSWORD_LIFE_TIME' THEN TO_CHAR(limit) END) AS password_life_time,
+                       MAX(CASE WHEN resource_name = 'FAILED_LOGIN_ATTEMPTS' THEN TO_CHAR(limit) END) AS failed_login_attempts
+                FROM dba_profiles WHERE profile = 'DEFAULT'
+            """) or {}
+            elevated = fetch_one(conn, """
+                SELECT COUNT(DISTINCT grantee) AS n FROM dba_role_privs
+                WHERE granted_role IN ('DBA','IMP_FULL_DATABASE','EXP_FULL_DATABASE',
+                               'DATAPUMP_IMP_FULL_DATABASE','DATAPUMP_EXP_FULL_DATABASE','SYSDBA')
+            """) or {}
+            public_grants = fetch_one(conn, """
+                SELECT COUNT(*) AS n FROM dba_tab_privs
+                WHERE grantee = 'PUBLIC' AND owner = 'SYS'
+            """) or {}
+            sec_summary = {k: int(v) if isinstance(v, (int, float)) else v
+                           for k, v in syspriv_summary.items()}
+            sec_summary.update({
+                "defpwd_count": int(defpwd.get("n") or 0),
+                "inactive_open_count": int(inactive.get("n") or 0),
+                "audit_trail": audit.get("audit_trail"),
+                "audit_sysops": audit.get("audit_sysops"),
+                "verify_function": profile.get("verify_function"),
+                "password_life_time": profile.get("password_life_time"),
+                "failed_login_attempts": profile.get("failed_login_attempts"),
+                "elevated_count": int(elevated.get("n") or 0),
+                "public_dangerous_grants": int(public_grants.get("n") or 0),
+            })
             return CollectorResult(domain="security", status="success", collected_at=collected_at,
                                    duration_ms=int((time.perf_counter()-started)*1000),
                                    summary="Sécurité collectée.",
-                                   payload={"users": users, "roles": roles, "summary": {k:int(v) if isinstance(v,(int,float)) else v for k,v in syspriv_summary.items()}})
+                                   payload={"users": users, "roles": roles, "summary": sec_summary})
         except Exception as exc:
             code, msg = safe_error(exc)
             return CollectorResult(domain="security", status="failed", collected_at=collected_at,

@@ -7,9 +7,12 @@ import Dialog from 'primevue/dialog'
 import Message from 'primevue/message'
 import { getTarget } from '@/services/api/endpoints/targets'
 import { getLatestTargetState, collectTargetMonitoring } from '@/services/api/endpoints/monitoring'
+import SupervisionHelpGuide from '@/components/monitoring/SupervisionHelpGuide.vue'
 import { useUiState } from '@/composables/useUiState'
 import type { LatestTargetState, TargetSummary } from '@/types/api'
 import { supervisionNavItems as navItems } from '@/composables/useSupervisionDetail'
+import { refreshMode } from '@/composables/useRefreshMode'
+import RefreshControls from '@/components/monitoring/RefreshControls.vue'
 
 type PerfTab = 'overview' | 'memory' | 'cpu' | 'io' | 'help'
 type ScoreDomainRow = {
@@ -40,21 +43,6 @@ const perfScoreDialogVisible = ref(false)
 const perfScoreDialogTab = ref<'overview' | 'calculation' | 'actions'>('overview')
 const scoreTab = ref<'overview' | 'calculation' | 'actions'>('overview')
 
-const copySql = async (event: MouseEvent): Promise<void> => {
-  const button = event.currentTarget as HTMLButtonElement
-  const pre = button.parentElement?.nextElementSibling as HTMLElement | null
-  const text = pre?.textContent?.trim() ?? ''
-  if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    button.classList.add('copied')
-    window.setTimeout(() => button.classList.remove('copied'), 1200)
-  } catch {
-    button.classList.add('copy-error')
-    window.setTimeout(() => button.classList.remove('copy-error'), 1200)
-  }
-}
-
 const onScoreHoverFocusOut = (event: FocusEvent): void => {
   const wrap = event.currentTarget as HTMLElement
   const next = event.relatedTarget as Node | null
@@ -67,11 +55,11 @@ const onPerfScoreHoverFocusOut = (event: FocusEvent): void => {
 }
 
 const perfTabs: { id: PerfTab; label: string; icon: string }[] = [
-  { id: 'overview', label: "Vue d'ensemble", icon: 'pi-th-large' },
+  { id: 'overview', label: "Vue d'ensemble", icon: 'pi-chart-pie' },
   { id: 'memory', label: 'Mémoire', icon: 'pi-database' },
   { id: 'cpu', label: 'CPU', icon: 'pi-microchip' },
   { id: 'io', label: 'I/O & Cache', icon: 'pi-server' },
-  { id: 'help', label: 'Aide', icon: 'pi-question-circle' }
+  { id: 'help', label: 'Aide', icon: 'pi-book' }
 ]
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -226,7 +214,28 @@ const libraryCache = computed(() => perf.value?.cache.library_cache ?? null)
 const perfMetrics = computed(() => perf.value?.performance_metrics ?? null)
 const recommendations = computed(() => perf.value?.recommendations ?? [])
 const topConsumers = computed(() => perf.value?.sessions.top_consumers ?? [])
-const topSql = computed(() => perf.value?.cpu.top_sql ?? [])
+const topSql = computed(() => (perf.value?.cpu.top_sql ?? []).slice(0, 5))
+
+// Top SQL rows: tone and label by CPU seconds per execution (Deynao bands).
+function sqlPerExec(row: { executions?: number | null; cpu_seconds?: number | null }): number {
+  const executions = asNumber(row.executions) ?? 0
+  const cpuSeconds = asNumber(row.cpu_seconds) ?? 0
+  return executions > 0 ? cpuSeconds / executions : 0
+}
+function sqlTone(perExec: number): string {
+  if (perExec >= 1) return 'crit'
+  if (perExec >= 0.1) return 'orange'
+  if (perExec >= 0.01) return 'warn'
+  return 'good'
+}
+function perExecLabel(perExec: number): string {
+  if (perExec < 0.001) return '<1ms'
+  if (perExec < 1) return `${Math.round(perExec * 1000)}ms`
+  return `${perExec.toFixed(1)}s`
+}
+function isPlsql(sqlText: string | null | undefined): boolean {
+  return /^\s*(declare|begin)\b/i.test(sqlText ?? '')
+}
 const topSessions = computed(() => perf.value?.cpu.top_sessions.sessions ?? [])
 const perfScore = computed(() => perf.value?.health_indicators.performance_score ?? null)
 const dataQuality = computed(() => perf.value?.health_indicators.data_quality ?? '—')
@@ -266,14 +275,6 @@ const perfBreakdownHoverRows = computed(() => {
     return { name: row.name, icon: row.icon, valueLabel, tone }
   })
 })
-const ioRatio = computed(() => {
-  const reads = ioStats.value?.physical_reads ?? null
-  const writes = ioStats.value?.physical_writes ?? null
-  if (reads == null || writes == null) return { read: null, write: null }
-  const total = reads + writes
-  if (total <= 0) return { read: null, write: null }
-  return { read: (reads / total) * 100, write: (writes / total) * 100 }
-})
 const bufferAvoided = computed(() => {
   const logical = bufferCache.value?.logical_reads ?? null
   const physical = bufferCache.value?.physical_reads ?? null
@@ -284,6 +285,122 @@ const libraryReloadPct = computed(() => {
   const pins = libraryCache.value?.pins ?? null
   return reloads == null || pins == null || pins <= 0 ? null : (reloads / pins) * 100
 })
+
+// --- I/O & Cache tab views (Deynao parity) ---
+const CACHE_BADGES: Record<string, string> = {
+  slate: 'Non significatif',
+  green: 'Excellent',
+  'green-bright': 'Optimal',
+  yellow: 'À surveiller',
+  orange: 'Attention',
+  red: 'Critique'
+}
+const cacheToneCtx = computed(() => {
+  const env = String(target.value?.environment ?? '').toLowerCase()
+  const memoryCat = asRecord(perf.value?.health_indicators.performance_breakdown.memory)
+  return {
+    isProd: env === 'production' || env === 'prod',
+    isWorkload: !loadState.value.isDbIdle,
+    aas: Math.max(perfMetrics.value?.avg_active_sessions ?? 0, advanced.value?.aas ?? 0),
+    sgaUsed: asNumber(sga.value?.used_pct),
+    ora4031: asNumber(memoryCat.recent_ora_04031_count) ?? 0
+  }
+})
+function cacheView(hit: number | null): { tone: string; label: string } {
+  if (hit == null) return { tone: 'slate', label: 'Indisponible' }
+  const tone = cacheIoTone(hit, cacheToneCtx.value)
+  return { tone, label: CACHE_BADGES[tone] ?? 'Non significatif' }
+}
+// vt map: hit value text color by tone.
+function cacheValueColor(tone: string): string {
+  return {
+    slate: '#475569', green: '#16a34a', 'green-bright': '#22c55e',
+    yellow: '#ca8a04', orange: '#ea580c', red: '#dc2626'
+  }[tone] ?? '#475569'
+}
+// Fe map: hit bar fill by tone.
+function cacheBarColor(tone: string): string {
+  return {
+    slate: '#94a3b8', green: '#22c55e', 'green-bright': '#4ade80',
+    yellow: '#eab308', orange: '#f97316', red: '#ef4444'
+  }[tone] ?? '#94a3b8'
+}
+// Reads-avoided row color (hit bands, no env gate in Deynao).
+function avoidedTone(hit: number | null): string {
+  if (hit == null) return 'slate'
+  return hit >= 90 ? 'green' : hit >= 85 ? 'yellow' : hit >= 80 ? 'orange' : 'red'
+}
+const bufferInterp = computed(() => {
+  const hit = bufferCache.value?.hit_ratio ?? null
+  if (hit == null) return { text: 'Aucune donnée de cache disponible.', tone: 'slate', note: '' }
+  const base = hit >= 95
+    ? 'Cache très performant. La quasi-totalité des lectures est satisfaite depuis la mémoire.'
+    : hit >= 90
+      ? 'Cache performant. La majorité des lectures est satisfaite depuis la mémoire.'
+      : hit >= 85
+        ? 'Cache à surveiller. Quelques lectures physiques supplémentaires détectées.'
+        : hit >= 80
+          ? 'Cache en attention. Un nombre significatif de lectures physiques impacte les performances.'
+          : 'Cache insuffisant. Trop de lectures physiques. Envisagez d\'augmenter la SGA.'
+  const tone = hit >= 90 ? 'green' : hit >= 85 ? 'yellow' : hit >= 80 ? 'orange' : 'red'
+  const note = hit < 90
+    ? 'Un ratio plus bas peut être normal en batch/reporting (full scans, direct path). Prioritaire si les waits I/O et DB Time augmentent.'
+    : ''
+  return { text: base, tone, note }
+})
+const libraryInterp = computed(() => {
+  const hit = libraryCache.value?.hit_ratio ?? null
+  const reloadPct = libraryReloadPct.value
+  if (hit == null) return { text: 'Aucune donnée de library cache disponible.', tone: 'slate', note: '', noteTone: 'gray' }
+  const base = hit >= 95
+    ? 'Library Cache très performant. La quasi-totalité des requêtes SQL est réutilisée sans recompilation.'
+    : hit >= 90
+      ? 'Library Cache performant. Les requêtes SQL sont efficacement réutilisées.'
+      : hit >= 80
+        ? 'Library Cache à surveiller. Des recompilations fréquentes peuvent impacter les performances.'
+        : 'Library Cache insuffisant. Trop de recompilations SQL. Vérifiez les requêtes non paramétrées et le dimensionnement de la Shared Pool.'
+  const tone = hit >= 90 ? 'green' : hit >= 80 ? 'orange' : 'red'
+  let note = ''
+  let noteTone = 'gray'
+  if (hit < 90 && reloadPct != null && reloadPct < 1) {
+    note = "Ratio bas avec peu de reloads : typique d'une faible activité SQL. Le ratio se stabilise avec la charge."
+    noteTone = 'blue'
+  } else if (hit < 90) {
+    note = 'Vérifiez les hard parses (SQL dynamique, curseurs non partagés). Prioritaire si la latence SQL augmente.'
+    noteTone = 'gray'
+  }
+  return { text: base, tone, note, noteTone }
+})
+const ioActivity = computed(() => {
+  const reads = asNumber(ioStats.value?.physical_reads) ?? 0
+  const writes = asNumber(ioStats.value?.physical_writes) ?? 0
+  const logical = asNumber(ioStats.value?.logical_reads) ?? 0
+  const total = reads + writes
+  return {
+    reads,
+    writes,
+    logical,
+    readPct: total > 0 ? (reads / total) * 100 : 50,
+    writePct: total > 0 ? (writes / total) * 100 : 50,
+    hasData: total > 0 || logical > 0
+  }
+})
+const reloadsAttention = computed(() => {
+  const reloads = asNumber(libraryCache.value?.reloads) ?? 0
+  const pctValue = libraryReloadPct.value
+  return reloads > 0 && pctValue != null && pctValue > 1
+})
+// Segment bars are scaled against the largest segment (min 5% width).
+function segWidth(
+  seg: { total: number | null; reads: number; writes: number },
+  kind: 'reads' | 'writes'
+): string {
+  const total = seg.total ?? 0
+  const top = topSegments.value[0]?.total ?? 0
+  const scale = Math.max(5, top > 0 ? (total / top) * 100 : 5)
+  const share = total > 0 ? (kind === 'reads' ? seg.reads : seg.writes) / total : 0
+  return `${share * scale}%`
+}
 
 type HealthTone = 'slate' | 'green' | 'green-bright' | 'yellow' | 'orange' | 'red'
 type HealthRow = { key: string; label: string; icon: string; value: number; tone: HealthTone; desc: string }
@@ -452,7 +569,7 @@ const healthRows = computed<HealthRow[]>(() => {
   if (ctx.sgaUsed != null && ctx.sgaUsed > 0 && asNumber(memoryCat.score) != null) {
     const value = round2(ctx.sgaUsed)
     const tone = memoryTone(value, ctx)
-    rows.push({ key: 'memory', label: 'Mémoire', icon: 'pi-credit-card', value, tone, desc: healthDesc(tone, isProd, 'memory') })
+    rows.push({ key: 'memory', label: 'Mémoire', icon: 'pi-database', value, tone, desc: healthDesc(tone, isProd, 'memory') })
   }
   return rows
 })
@@ -550,6 +667,28 @@ const sortedRecommendations = computed(() =>
   [...recommendations.value].sort((a, b) => (SEVERITY_WEIGHT[severityKey(b)] ?? 0) - (SEVERITY_WEIGHT[severityKey(a)] ?? 0))
 )
 
+// "Recommandations mémoire" card (Deynao memory tab): memory-category recos
+// when they fire; otherwise the no-action box while SGA is elevated.
+const memoryRecommendations = computed(() =>
+  sortedRecommendations.value.filter((rec) => rec.category === 'memory')
+)
+const otherRecommendationsCount = computed(() =>
+  recommendations.value.length - memoryRecommendations.value.length
+)
+const sgaElevated = computed(() =>
+  ['warning', 'critical'].includes(String(sga.value?.alert_level ?? ''))
+)
+const showMemoryRecoCard = computed(() =>
+  memoryRecommendations.value.length > 0 || sgaElevated.value
+)
+const memRecoFootnote = computed(() => {
+  const count = otherRecommendationsCount.value
+  const tail = ' — voir la section « Recommandations Performance » dans l\'onglet Vue d\'ensemble, ou l\'onglet Recommandations pour la vue transverse.'
+  if (count <= 0) return 'Pour une vue d\'ensemble de toutes les recommandations Oracle sur cette base, consultez l\'onglet Recommandations.'
+  if (count === 1) return `1 autre recommandation Performance est disponible${tail}`
+  return `${count} autres recommandations Performance sont disponibles${tail}`
+})
+
 // Accordion for the guided SQL script panel (verification + application steps).
 const openScriptTitle = ref<string | null>(null)
 function toggleScript(title: string | null): void {
@@ -566,8 +705,8 @@ async function copyRecoScript(script: string | null): Promise<void> {
 
 const sgaComponents = computed(() => asRows(perf.value?.memory.components).map((c, index) => ({
   name: asString(c.name) ?? `Composant ${index + 1}`,
-  size: asString(c.size) ?? asString(c.current_size_formatted) ?? '—',
-  resizable: c.resizable === true
+  size: asString(c.size_formatted) ?? '—',
+  resizeable: c.resizeable !== false
 })))
 
 const waitColors = ['#3b82f6', '#94a3b8', '#a855f7', '#f59e0b', '#ef4444', '#10b981', '#0ea5e9', '#f472b6']
@@ -577,12 +716,120 @@ const waitRows = computed(() => asRows(waitClasses.value?.breakdown).map((row, i
   color: waitColors[index % waitColors.length]
 })))
 
-const topSegments = computed(() => asRows(perf.value?.io.top_segments).map((segment, index) => ({
-  name: asString(segment.segment_name) ?? asString(segment.name) ?? `Segment ${index + 1}`,
-  meta: asString(segment.segment_type) ?? asString(segment.owner) ?? '—',
-  total: asNumber(segment.total_io) ?? asNumber(segment.io) ?? null,
-  reads: asNumber(segment.reads) ?? null,
-  writes: asNumber(segment.writes) ?? null
+// --- CPU tab views (Deynao parity) ---
+const cpuIdle = computed(() => cpuUsage.value?.no_db_time === true)
+
+const hostGauge = computed(() => {
+  const value = cpuUsage.value?.host_cpu_pct ?? null
+  const tone = cpuIdle.value || value == null
+    ? 'slate'
+    : value >= 90 ? 'crit'
+    : value >= 80 ? 'orange'
+    : value >= 70 ? 'warn'
+    : 'good'
+  return { value, tone, percent: Math.min(Math.max(value ?? 0, 0), 100) }
+})
+
+function cpuTileTone(value: number | null): string {
+  if (cpuIdle.value || value == null) return 'slate'
+  return value >= 80 ? 'crit' : value >= 60 ? 'orange' : value >= 40 ? 'warn' : 'good'
+}
+
+// AAS box: tone + badge + bar width (idle forces slate and an empty bar).
+const aasBox = computed(() => {
+  const { isDbIdle, isNetworkWaiting, loadProfile } = loadState.value
+  const ratio = advanced.value?.aas_ratio ?? 0
+  const available = advanced.value?.data_available === true
+  let tone = 'green'
+  let badge = 'Efficace'
+  if (!available) { tone = 'slate'; badge = 'Indisponible' }
+  else if (isDbIdle) { tone = 'slate'; badge = 'Base inactive' }
+  else if (isNetworkWaiting) { tone = 'blue'; badge = 'Attente réseau' }
+  else if (ratio < 1) { tone = 'green'; badge = 'Efficace' }
+  else if (ratio < 2) { tone = 'yellow'; badge = 'Modéré' }
+  else if (ratio < 5 || loadProfile === 'wait_bound') { tone = 'orange'; badge = 'Contention' }
+  else { tone = 'red'; badge = 'Critique' }
+  if (available && !isDbIdle && !isNetworkWaiting && ratio >= 5 && loadProfile === 'wait_bound') {
+    badge = 'Charge d\'attente'
+  }
+  return {
+    tone,
+    badge,
+    barWidth: isDbIdle || !available ? 0 : Math.min((ratio / 2) * 100, 100),
+    ratio,
+    aas: advanced.value?.aas ?? 0,
+    cpuCount: advanced.value?.cpu_count ?? 0
+  }
+})
+
+// Interpretation box (bundle order: idle → network → ratio bands → profile).
+const cpuInterpretation = computed(() => {
+  const { isDbIdle, isNetworkWaiting, loadProfile } = loadState.value
+  const ratio = advanced.value?.aas_ratio ?? 0
+  const topWait = waitRows.value[0] ?? null
+  if (isDbIdle) {
+    return {
+      tone: 'slate',
+      text: 'La base de données est actuellement peu sollicitée. Les métriques CPU reflètent une activité minimale, ce qui est normal en dehors des heures de pointe.'
+    }
+  }
+  if (isNetworkWaiting) {
+    return {
+      tone: 'blue',
+      text: "Sessions en attente réseau (SQL*Net). Les sessions sont actives mais attendent le client, pas la base. Ce n'est pas une contention Oracle - le serveur est disponible."
+    }
+  }
+  if (ratio < 0.5) {
+    return {
+      tone: 'green',
+      text: "Excellente capacité CPU disponible. La base traite les requêtes instantanément sans file d'attente."
+    }
+  }
+  if (ratio < 1) {
+    return {
+      tone: 'green',
+      text: 'Bonne utilisation des ressources CPU. Capacité suffisante pour absorber des pics de charge.'
+    }
+  }
+  if (ratio < 2) {
+    return {
+      tone: 'yellow',
+      text: 'Charge modérée. Les requêtes peuvent parfois attendre un CPU disponible. Surveillez lors des pics.'
+    }
+  }
+  if (loadProfile === 'wait_bound') {
+    const text = topWait
+      ? `La base traite une charge dominée par l'attente ${topWait.label} (${Math.round(topWait.pct ?? 0)} %). Profil typique des traitements par lots (batch) et des accès disque. Vérifiez les traitements en cours et consultez l'onglet Attentes.`
+      : "La base traite une charge dominée par les attentes. Profil typique des traitements par lots (batch) et des accès disque. Vérifiez les traitements en cours et consultez l'onglet Attentes."
+    return { tone: 'orange', text }
+  }
+  if (loadProfile === 'cpu_bound' && ratio >= 5) {
+    return {
+      tone: 'red',
+      text: "Saturation CPU critique ! Les requêtes s'accumulent. Action immédiate requise : identifier les SQL gourmands."
+    }
+  }
+  if (loadProfile === 'cpu_bound') {
+    return {
+      tone: 'orange',
+      text: "Contention CPU détectée. Les requêtes attendent régulièrement. Envisagez d'optimiser les SQL ou d'ajouter des ressources."
+    }
+  }
+  return {
+    tone: 'orange',
+    text: 'Charge soutenue (CPU et attentes). Surveillez l\'évolution ; consultez le Top SQL et l\'onglet Attentes.'
+  }
+})
+
+const topSegments = computed(() => asRows(perf.value?.io.top_segments).map((segment) => ({
+  name: asString(segment.object_name) ?? '—',
+  meta: [asString(segment.owner), asString(segment.object_type), asString(segment.tablespace)]
+    .filter(Boolean).length >= 2
+    ? `${asString(segment.owner) ?? ''}.${asString(segment.object_type) ?? ''} (${asString(segment.tablespace) ?? '—'})`
+    : '—',
+  total: asNumber(segment.total_io),
+  reads: asNumber(segment.reads) ?? 0,
+  writes: asNumber(segment.writes) ?? 0
 })))
 
 const uptimeLabel = computed(() => {
@@ -595,15 +842,6 @@ const uptimeLabel = computed(() => {
 const dbVersion = computed(() => asString(asRecord(overview.value?.instance).version) ?? '—')
 
 const lastCheck = computed(() => latest.value?.last_checked_at ?? target.value?.last_tested_at ?? null)
-function fmtRelative(v?: string | null) {
-  if (!v) return 'il y a quelques instants'
-  const d = new Date(v); if (Number.isNaN(d.getTime())) return v
-  const sec = Math.max(1, Math.floor((Date.now() - d.getTime()) / 1000))
-  if (sec < 60) return `il y a ${sec}s`
-  const min = Math.floor(sec / 60); if (min < 60) return `il y a ${min} min`
-  const h = Math.floor(min / 60); if (h < 24) return `il y a ${h}h`
-  return d.toLocaleString()
-}
 const envLabel = computed(() => {
   const e = String(target.value?.environment || 'test').toLowerCase()
   return e === 'prod' || e === 'production' ? 'PROD' : e === 'dev' || e === 'development' ? 'DEV' : 'Test'
@@ -641,6 +879,54 @@ const pgaMarginText = computed(() => {
   if (marginMb >= 1024) return `${(marginMb / 1024).toFixed(1)} GB`
   return `${marginMb.toFixed(marginMb % 1 === 0 ? 0 : 1)} MB`
 })
+
+// Workarea shares + Deynao banner (all_optimal / spill_warning / critical_multipass).
+const workareaStats = computed(() => {
+  const w = pga.value?.workarea
+  if (!w) return null
+  const optimal = w.optimal_count ?? 0
+  const onepass = w.onepass_count ?? 0
+  const multipass = w.multipass_count ?? 0
+  const total = optimal + onepass + multipass
+  if (total <= 0) return null
+  const share = (n: number) => Math.round((n / total) * 1000) / 10
+  const banner = multipass > 0
+    ? { tone: 'crit', text: 'CRITIQUE: Opérations multi-pass' }
+    : onepass > 0
+      ? { tone: 'warn', text: 'Spill détecté - Performance légèrement réduite' }
+      : { tone: 'good', text: 'Toutes les opérations en mémoire' }
+  return {
+    optimal,
+    onepass,
+    multipass,
+    optimalPct: share(optimal),
+    onepassPct: share(onepass),
+    multipassPct: share(multipass),
+    optimalShare: share(optimal),
+    onepassShare: share(onepass),
+    multipassShare: share(multipass),
+    banner
+  }
+})
+
+// PGA allocation donut: Alloué vs Libre (= target − allocated, la marge).
+const distSlices = computed(() => {
+  const allocated = asNumber(pga.value?.allocated_mb)
+  const target = asNumber(pga.value?.target_mb)
+  if (allocated == null || target == null || target <= 0) return null
+  const frac = Math.min(Math.max(allocated / target, 0), 0.9999)
+  return { allocatedDeg: frac * 360 }
+})
+
+function piePath(startDeg: number, endDeg: number, r = 48, cx = 60, cy = 60): string {
+  const rad = (deg: number) => ((deg - 90) * Math.PI) / 180
+  const x1 = cx + r * Math.cos(rad(startDeg))
+  const y1 = cy + r * Math.sin(rad(startDeg))
+  const x2 = cx + r * Math.cos(rad(endDeg))
+  const y2 = cy + r * Math.sin(rad(endDeg))
+  const large = endDeg - startDeg > 180 ? 1 : 0
+  return `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`
+}
 
 const cpuHasHost = computed(() => cpuUsage.value?.host_cpu_pct != null)
 const cpuKpiLabel = computed(() => 'CPU Système')
@@ -778,7 +1064,7 @@ onMounted(() => {
           <div class="db-header-top">
             <div class="db-top-left">
               <div class="db-icon-box"><i class="pi pi-database"></i></div>
-              <div class="db-ident"><h1 class="db-name">{{ target.name }}</h1><span class="db-dot">•</span><span class="env-badge">{{ envLabel }}</span></div>
+              <div class="db-ident"><h1 class="db-name">{{ target.name }}</h1><span class="db-dot">•</span><span class="env-badge">{{ envLabel }}</span><template v-if="refreshMode !== 'manual'"><span class="db-dot">•</span><span class="live-pill"><span class="live-dot" aria-hidden="true"></span>En direct</span></template><template v-if="refreshing"><span class="db-dot">•</span><span class="refresh-pill"><i class="pi pi-spin pi-spinner" aria-hidden="true"></i>Mise à jour...</span></template></div>
             </div>
             <div class="db-top-center">
               <div class="score-hover-wrap" @mouseenter="scoreHover = true" @mouseleave="scoreHover = false" @focusout="onScoreHoverFocusOut">
@@ -806,13 +1092,7 @@ onMounted(() => {
                 <button type="button" class="ghost-btn" disabled aria-label="Exporter en CSV"><i class="pi pi-file-excel"></i><span>CSV</span></button>
                 <button type="button" class="ghost-btn danger" disabled aria-label="Générer un rapport PDF de performance" title="Générer un rapport PDF de performance"><i class="pi pi-file-pdf"></i><span>PDF</span></button>
               </div>
-              <div class="update-block">
-                <div class="update-line"><i class="pi pi-clock"></i><span>Actualisé {{ fmtRelative(lastCheck) }}</span></div>
-                <div class="update-controls">
-                  <button type="button" class="mode-btn" disabled><span>Actualisation : Manuel</span><i class="pi pi-chevron-down"></i></button>
-                  <button type="button" class="refresh-btn" :disabled="refreshing" @click="refresh" aria-label="Actualiser"><i class="pi" :class="refreshing ? 'pi-spin pi-spinner' : 'pi-refresh'"></i></button>
-                </div>
-              </div>
+              <RefreshControls :last-check="lastCheck" :refreshing="refreshing" @refresh="refresh" />
             </div>
           </div>
           <div class="db-header-bottom">
@@ -915,7 +1195,7 @@ onMounted(() => {
           <section class="perf-tabs panel">
             <div class="tab-bar" role="tablist" aria-label="Performance tabs">
               <button v-for="tab in perfTabs" :key="tab.id" type="button" role="tab" :aria-selected="activeTab === tab.id" :class="['tab-btn', { active: activeTab === tab.id }]" @click="activeTab = tab.id">
-                <span>{{ tab.label }}</span>
+                <i class="pi tab-ico" :class="tab.icon" aria-hidden="true"></i><span>{{ tab.label }}</span>
               </button>
             </div>
 
@@ -1005,7 +1285,7 @@ onMounted(() => {
                           <p class="reco-title">{{ rec.title ?? rec.category }}</p>
                           <p class="reco-desc">{{ rec.description ?? '—' }}</p>
                           <div class="reco-action-row"><span class="reco-action-label">Action recommandée:</span><span class="reco-action-val">{{ rec.action ?? '—' }}</span></div>
-                          <button v-if="rec.sql_script" type="button" class="reco-script-btn" :aria-expanded="openScriptTitle === (rec.title ?? '')" @click="toggleScript(rec.title ?? '')"><i class="pi pi-code" aria-hidden="true"></i><span>Voir le script SQL</span><i class="pi pi-chevron-down reco-script-chevron" :class="{ open: openScriptTitle === (rec.title ?? '') }" aria-hidden="true"></i></button>
+                          <button v-if="rec.sql_script" type="button" class="reco-script-btn" :aria-expanded="openScriptTitle === (rec.title ?? '')" @click="toggleScript(rec.title ?? '')"><i class="pi pi-code" aria-hidden="true"></i><span>{{ openScriptTitle === (rec.title ?? '') ? 'Masquer le script' : 'Voir le script SQL' }}</span><i class="pi pi-chevron-down reco-script-chevron" :class="{ open: openScriptTitle === (rec.title ?? '') }" aria-hidden="true"></i></button>
                           <div v-if="rec.sql_script && openScriptTitle === (rec.title ?? '')" class="reco-script-panel">
                             <div class="reco-script-toolbar">
                               <span class="reco-script-label">Script guidé — vérification puis application</span>
@@ -1024,230 +1304,376 @@ onMounted(() => {
               <!-- MEMORY -->
               <div v-else-if="activeTab === 'memory'" class="tab-pane">
                 <div class="two-col">
-                  <article class="content-card">
-                    <div class="card-head"><h3>System Global Area (SGA)</h3></div>
-                    <div class="mem-top"><span>Utilisation</span><span class="mem-pct">{{ pct(sga?.used_pct ?? null) }}</span></div>
-                    <div class="big-bar"><div :style="{ width: barWidth(sga?.used_pct ?? null) }"></div></div>
+                  <article class="content-card with-sep">
+                    <div class="card-head"><h3><i class="pi pi-database card-ico-blue" aria-hidden="true"></i>System Global Area (SGA)</h3></div>
+                    <div class="mem-top"><span>Utilisation</span><span class="mem-pct" :class="sgaKpiTone">{{ pct(sga?.used_pct ?? null) }}</span></div>
+                    <div class="mem-bar"><div :class="sgaKpiTone" :style="{ width: barWidth(sga?.used_pct ?? null) }"></div></div>
                     <div class="mem-scale"><span>{{ sizeText(sga?.used_formatted) }}</span><span>{{ sizeText(sga?.total_formatted) }}</span></div>
-                    <div class="kv-grid four">
-                      <div class="kv"><span>Cible configurée</span><strong>{{ sizeText(sga?.effective_target_formatted) }}</strong></div>
-                      <div class="kv"><span>Taille maximale</span><strong>{{ sizeText(sga?.max_formatted) }}</strong></div>
-                      <div class="kv"><span>Libre</span><strong>{{ sizeText(sga?.free_formatted) }}</strong></div>
-                      <div class="kv"><span>Utilisation</span><strong>{{ pct(sga?.used_pct ?? null) }}</strong></div>
+                    <div class="mem-kv">
+                      <div class="mem-kv-row"><span>Cible configurée</span><strong>{{ sizeText(sga?.effective_target_formatted) }}</strong></div>
+                      <div class="mem-kv-row"><span>Taille maximale</span><strong>{{ sizeText(sga?.max_formatted) }}</strong></div>
+                      <div class="mem-kv-row"><span>Libre</span><strong>{{ sizeText(sga?.free_formatted) }}</strong></div>
                     </div>
-                    <h4 class="sub-title">Composants principaux</h4>
-                    <div v-if="sgaComponents.length" class="comp-list">
-                      <div v-for="c in sgaComponents" :key="c.name" class="comp-row"><div><div class="comp-name">{{ c.name }}</div><div class="comp-tag" v-if="c.resizable">Redimensionnable</div></div><div class="comp-size">{{ c.size }}</div></div>
+                    <div class="mem-block">
+                      <p class="mem-block-title">Composants principaux</p>
+                      <div v-if="sgaComponents.length" class="sga-comp-list">
+                        <div v-for="(c, i) in sgaComponents" :key="c.name" class="sga-comp-row">
+                          <div class="sga-comp-left">
+                            <i class="sga-comp-dot" :class="`d${i % 4}`" aria-hidden="true"></i>
+                            <span class="sga-comp-name">{{ c.name }}</span>
+                            <span v-if="c.resizeable" class="sga-comp-badge">Redimensionnable</span>
+                          </div>
+                          <span class="sga-comp-size">{{ c.size }}</span>
+                        </div>
+                      </div>
+                      <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Composants SGA non collectés</p></div>
                     </div>
-                    <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Composants SGA non collectés</p></div>
                   </article>
 
-                  <article class="content-card">
-                    <div class="card-head"><h3>Utilisation PGA</h3></div>
-                    <div class="mem-top"><span>Utilisation</span><span class="mem-pct good">{{ pct(pga?.used_pct ?? null) }}</span></div>
-                    <div class="big-bar good"><div :style="{ width: barWidth(pga?.used_pct ?? null) }"></div></div>
-                    <div class="mem-scale"><span>{{ sizeText(pga?.allocated_formatted) }} / {{ sizeText(pga?.target_formatted) }} (Marge: {{ pgaMarginText }})</span><span></span></div>
-                    <div class="kv-grid two">
-                      <div class="kv"><span>Cible (PGA_AGGREGATE_TARGET)</span><strong>{{ sizeText(pga?.target_formatted) }}</strong></div>
-                      <div class="kv"><span>Alloué (Total PGA allocated)</span><strong>{{ sizeText(pga?.allocated_formatted) }}</strong></div>
-                      <div class="kv"><span>En cours (Total PGA inuse)</span><strong>{{ sizeText(pga?.in_use_formatted) }}</strong></div>
-                      <div class="kv"><span>Limite (PGA_AGGREGATE_LIMIT)</span><strong>{{ sizeText(pga?.limit_formatted) }}</strong></div>
-                      <div class="kv"><span>Maximum historique (depuis démarrage)</span><strong>{{ sizeText(pga?.max_allocated_formatted) }}</strong></div>
-                      <div class="kv"><span>Mémoire libérable</span><strong>{{ sizeText(pga?.freeable_formatted) }}</strong></div>
+                  <article class="content-card with-sep">
+                    <div class="card-head"><h3><i class="pi pi-database card-ico-blue" aria-hidden="true"></i>Utilisation PGA</h3></div>
+                    <div class="mem-top"><span>Utilisation</span><span class="mem-pct" :class="pgaKpiTone">{{ pct(pga?.used_pct ?? null) }}</span></div>
+                    <div class="mem-bar pga"><div :class="pgaKpiTone" :style="{ width: barWidth(pga?.used_pct ?? null) }"></div></div>
+                    <div class="mem-caption">{{ sizeText(pga?.allocated_formatted) }} / {{ sizeText(pga?.target_formatted) }} (Marge: {{ pgaMarginText }})</div>
+                    <div class="mem-kv">
+                      <div class="mem-kv-row"><span>Cible (PGA_AGGREGATE_TARGET)</span><strong class="v-blue">{{ sizeText(pga?.target_formatted) }}</strong></div>
+                      <div class="mem-kv-row"><span>Alloué (Total PGA allocated)</span><strong>{{ sizeText(pga?.allocated_formatted) }}</strong></div>
+                      <div class="mem-kv-row"><span>En cours (Total PGA inuse)</span><strong>{{ sizeText(pga?.in_use_formatted) }}</strong></div>
+                      <div class="mem-kv-row"><span>Limite (PGA_AGGREGATE_LIMIT)</span><strong class="v-red">{{ sizeText(pga?.limit_formatted) }}</strong></div>
+                      <div class="mem-kv-row"><span>Maximum historique <span class="v-sub">(depuis démarrage)</span></span><strong class="v-gray">{{ sizeText(pga?.max_allocated_formatted) }}</strong></div>
+                      <div class="mem-kv-row"><span>Mémoire libérable</span><strong class="v-green">{{ sizeText(pga?.freeable_formatted) }}</strong></div>
                     </div>
-                    <h4 class="sub-title">Statistiques Workarea</h4>
-                    <div class="workarea"><div class="wa-top"><span class="wa-pct">{{ pct(pga?.workarea.optimal_pct ?? null) }} Optimal</span></div><p>{{ pga?.workarea.optimal_pct == null ? 'Statistiques indisponibles' : 'Opérations exécutées en mémoire' }}</p><div class="wa-bar"><div class="wa-opt" :style="{ width: barWidth(pga?.workarea.optimal_pct ?? null) }"></div></div><div class="wa-legend"><span><i class="lg good"></i>Optimal</span><span><i class="lg warn"></i>One-pass</span><span><i class="lg crit"></i>Multi-pass</span></div></div>
-                    <h4 class="sub-title">Distribution mémoire</h4>
-                    <div class="dist-bar"><div class="dist-used" :style="{ width: barWidth(pga?.used_pct ?? null) }"></div></div>
-                    <div class="dist-legend"><span><i class="lg blue"></i>Alloué: {{ sizeText(pga?.allocated_formatted) }}</span><span><i class="lg gray"></i>Libre: {{ sizeText(pga?.freeable_formatted) }}</span></div>
+                    <div class="mem-block">
+                      <div class="mem-block-head">
+                        <p class="mem-block-title">Statistiques Workarea</p>
+                        <button type="button" class="mem-info-btn" title="Objectif: >95% Optimal" aria-label="Objectif des statistiques workarea"><i class="pi pi-info-circle" aria-hidden="true"></i></button>
+                      </div>
+                      <div v-if="workareaStats" class="workarea">
+                        <div class="wa-bar">
+                          <div class="wa-seg good" :style="{ width: `${workareaStats.optimalShare}%` }"></div>
+                          <div class="wa-seg warn" :style="{ width: `${workareaStats.onepassShare}%` }"></div>
+                          <div class="wa-seg crit" :style="{ width: `${workareaStats.multipassShare}%` }"></div>
+                        </div>
+                        <div class="wa-legend-dyn">
+                          <span v-if="workareaStats.optimal > 0" class="wa-leg"><i class="lg good"></i><b class="t-good">{{ workareaStats.optimalPct }}%</b><span>Optimal</span></span>
+                          <span v-if="workareaStats.onepass > 0" class="wa-leg"><i class="lg warn"></i><b class="t-warn">{{ workareaStats.onepassPct }}%</b><span>One-pass</span></span>
+                          <span v-if="workareaStats.multipass > 0" class="wa-leg"><i class="lg crit"></i><b class="t-crit">{{ workareaStats.multipassPct }}%</b><span>Multi-pass</span></span>
+                        </div>
+                        <div class="wa-banner" :class="workareaStats.banner.tone">{{ workareaStats.banner.text }}</div>
+                      </div>
+                      <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Statistiques indisponibles</p></div>
+                    </div>
+                    <div class="mem-block">
+                      <p class="mem-block-title">Distribution mémoire</p>
+                      <div v-if="distSlices" class="dist-donut">
+                        <svg viewBox="0 0 120 120" role="img" aria-label="Distribution mémoire PGA">
+                          <circle cx="60" cy="60" r="48" fill="#E5E7EB" stroke="#fff" stroke-width="2"></circle>
+                          <path :d="piePath(0, distSlices.allocatedDeg)" fill="#22c55e" stroke="#fff" stroke-width="2"></path>
+                        </svg>
+                        <div class="dist-labels">
+                          <span class="dist-label"><i class="lg good"></i>Alloué: {{ sizeText(pga?.allocated_formatted) }}</span>
+                          <span class="dist-label"><i class="lg gray"></i>Libre: {{ pgaMarginText }}</span>
+                        </div>
+                      </div>
+                      <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Distribution indisponible</p></div>
+                    </div>
+                  </article>
+
+                  <article v-if="showMemoryRecoCard" class="content-card with-sep">
+                    <div class="card-head"><h3><i class="pi pi-lightbulb head-ico-yellow" aria-hidden="true"></i>Recommandations mémoire</h3></div>
+                    <template v-if="memoryRecommendations.length">
+                      <div v-if="loadState.isDbIdle" class="mem-idle-note">
+                        <i class="pi pi-info-circle" aria-hidden="true"></i>
+                        <p>Base peu sollicitée : ces recommandations sont basées sur des métriques cumulées et peuvent ne pas refléter la charge actuelle.</p>
+                      </div>
+                      <div class="reco-list">
+                        <div v-for="(rec, index) in memoryRecommendations" :key="`mem-${rec.category}-${index}`" class="reco-item" :class="severityKey(rec)">
+                          <i class="pi pi-eye reco-eye" aria-hidden="true"></i>
+                          <div class="reco-body">
+                            <p class="reco-title">{{ rec.title ?? rec.category }}</p>
+                            <p class="reco-desc">{{ rec.description ?? '—' }}</p>
+                            <div class="reco-action-row"><span class="reco-action-label">Action recommandée:</span><span class="reco-action-val">{{ rec.action ?? '—' }}</span></div>
+                            <button v-if="rec.sql_script" type="button" class="reco-script-btn" :aria-expanded="openScriptTitle === (rec.title ?? '')" @click="toggleScript(rec.title ?? '')"><i class="pi pi-code" aria-hidden="true"></i><span>{{ openScriptTitle === (rec.title ?? '') ? 'Masquer le script' : 'Voir le script SQL' }}</span><i class="pi pi-chevron-down reco-script-chevron" :class="{ open: openScriptTitle === (rec.title ?? '') }" aria-hidden="true"></i></button>
+                            <div v-if="rec.sql_script && openScriptTitle === (rec.title ?? '')" class="reco-script-panel">
+                              <div class="reco-script-toolbar">
+                                <span class="reco-script-label">Script guidé — vérification puis application</span>
+                                <button type="button" class="reco-script-copy" title="Copier le script" aria-label="Copier le script" @click="copyRecoScript(rec.sql_script)"><i class="pi pi-copy" aria-hidden="true"></i></button>
+                              </div>
+                              <pre class="reco-script-pre">{{ rec.sql_script }}</pre>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </template>
+                    <div v-else class="mem-no-action">
+                      <i class="pi pi-info-circle" aria-hidden="true"></i>
+                      <div class="mem-no-action-body">
+                        <p class="mem-no-action-title">Aucune action mémoire recommandée actuellement</p>
+                        <p class="mem-no-action-desc">L'utilisation SGA est élevée, ce qui correspond à un comportement attendu : Oracle remplit progressivement le cache mémoire pour optimiser les lectures. Aucune erreur de saturation (ORA-04031, ORA-04036) ni signal de pression sur le shared pool (hard parse élevé, reloads) n'est détecté actuellement. Une intervention sur la SGA ne devient pertinente qu'à l'apparition de ces symptômes.</p>
+                        <p class="mem-no-action-foot">{{ memRecoFootnote }}</p>
+                      </div>
+                    </div>
                   </article>
                 </div>
               </div>
 
               <!-- CPU -->
               <div v-else-if="activeTab === 'cpu'" class="tab-pane">
-                <div class="info-banner warn"><i class="pi pi-info-circle"></i><div><strong>{{ cpuUsage?.no_db_time ? 'Base inactive - métriques non significatives' : 'Métriques CPU collectées' }}</strong><p>{{ cpuUsage?.no_db_time ? 'Transactions < 2/s : les métriques CPU sont indicatives uniquement.' : 'Les valeurs proviennent des compteurs Oracle et de la charge CPU observée.' }}</p></div></div>
+                <div v-if="cpuIdle" class="info-banner idle"><i class="pi pi-info-circle"></i><div><strong>Base inactive - métriques non significatives</strong><p>Transactions &lt; 2/s : les métriques CPU sont indicatives uniquement.</p></div></div>
                 <div class="two-col">
-                  <article class="content-card">
-                    <div class="card-head"><h3>Métriques CPU</h3></div>
-                    <div class="cpu-gauge"><div class="cpu-gauge-value">{{ pct(cpuUsage?.host_cpu_pct ?? null) }}</div><div class="cpu-gauge-label">Utilisation CPU</div></div>
-                    <div class="cpu-metrics">
-                      <div class="cpu-metric"><div class="cm-top"><span>CPU Hôte</span><strong>{{ pct(cpuUsage?.host_cpu_pct ?? null) }}</strong></div><div class="cm-bar"><div :style="{ width: barWidth(cpuUsage?.host_cpu_pct ?? null) }"></div></div></div>
-                      <div class="cpu-metric"><div class="cm-top"><span>DB CPU Time</span><strong>{{ pct(cpuUsage?.db_cpu_ratio ?? null) }}</strong></div><div class="cm-bar"><div :style="{ width: barWidth(cpuUsage?.db_cpu_ratio ?? null) }"></div></div></div>
-                      <div class="cpu-metric"><div class="cm-top"><span>Wait Time</span><strong>{{ pct(cpuUsage?.db_wait_ratio ?? null) }}</strong></div><div class="cm-bar warn"><div :style="{ width: barWidth(cpuUsage?.db_wait_ratio ?? null) }"></div></div></div>
-                    </div>
-                    <div class="kv-grid two mt16">
-                      <div class="kv"><span>Temps de réponse</span><strong>—</strong></div>
-                      <div class="kv"><span>CPU par seconde</span><strong>{{ fmt(cpuUsage?.cpu_usage_per_sec ?? null, 2) }}</strong></div>
-                    </div>
+                  <article class="content-card with-sep">
+                    <div class="card-head"><h3><i class="pi pi-microchip card-ico-orange" aria-hidden="true"></i>Métriques CPU</h3></div>
+                    <template v-if="cpuUsage?.data_available">
+                      <div class="cpu-gauge2">
+                        <svg viewBox="0 0 128 128" width="128" height="128" aria-hidden="true">
+                          <circle cx="64" cy="64" r="56" fill="none" stroke="#e5e7eb" stroke-width="16"></circle>
+                          <circle cx="64" cy="64" r="56" fill="none" stroke-width="16" stroke-linecap="round" :class="`g-${hostGauge.tone}`" :stroke-dasharray="`${hostGauge.percent * 3.51} 351.86`" transform="rotate(-90 64 64)"></circle>
+                        </svg>
+                        <div class="cpu-gauge-center">
+                          <p class="cpu-gauge-num" :class="`t-${hostGauge.tone}`">{{ pct(hostGauge.value) }}</p>
+                          <p class="cpu-gauge-cap">CPU Hôte</p>
+                        </div>
+                      </div>
+                      <div class="cpu-tiles">
+                        <div class="cpu-tile" :class="cpuTileTone(cpuUsage?.db_cpu_ratio ?? null)">
+                          <p class="cpu-tile-val">{{ pct(cpuUsage?.db_cpu_ratio ?? null) }}</p>
+                          <p class="cpu-tile-label">DB CPU Time</p>
+                        </div>
+                        <div class="cpu-tile" :class="cpuTileTone(cpuUsage?.db_wait_ratio ?? null)">
+                          <p class="cpu-tile-val">{{ pct(cpuUsage?.db_wait_ratio ?? null) }}</p>
+                          <p class="cpu-tile-label">Wait Time</p>
+                        </div>
+                      </div>
+                      <div class="cpu-kv">
+                        <div class="cpu-kv-row"><span>Temps de réponse</span><span class="pill-outline">{{ fmtCo(cpuUsage?.response_time_ms ?? 0) }} ms</span></div>
+                        <div class="cpu-kv-row"><span>CPU par seconde</span><strong>{{ fmtCo(cpuUsage?.cpu_usage_per_sec ?? 0) }}</strong></div>
+                      </div>
+                    </template>
+                    <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Aucune donnée CPU disponible</p></div>
                   </article>
 
-                  <article class="content-card advanced-card">
-                    <div class="card-head"><h3>Indicateurs Avancés</h3><span class="small-note warn-note"><i class="pi pi-info-circle"></i>{{ advanced?.data_available ? 'Données collectées' : 'Données indisponibles' }}</span></div>
-                    <div class="aas-card">
-                      <div class="aas-title">Sessions Actives Moyennes (AAS)</div>
-                      <div class="aas-value">{{ fmt(advanced?.aas ?? null, 2) }} <small>AAS / CPU = {{ fmt(advanced?.aas_ratio ?? null, 2) }}%</small></div>
-                      <div class="aas-scale"><span>0</span><span>Efficace | Saturé</span><span>2+</span></div>
-                      <div class="aas-bar"><div class="aas-fill" :style="{ width: barWidth(advanced?.aas_ratio ?? null) }"></div></div>
-                      <div class="kv-grid stats mt12"><div class="kv center"><span>AAS</span><strong>{{ fmt(advanced?.aas ?? null, 2) }}</strong></div><div class="kv center"><span>Nombre de CPUs</span><strong>{{ fmtInt(advanced?.cpu_count ?? null) }}</strong></div><div class="kv center"><span>Ratio AAS/CPU</span><strong>{{ fmt(advanced?.aas_ratio ?? null, 2) }}%</strong></div></div>
-                    </div>
-                    <div class="dbtime-card"><div class="dbtime-head"><span>DB Time</span><strong>{{ fmt(advanced?.db_time_per_sec ?? null, 2) }} sec/sec</strong></div><p>Temps total passé à traiter des requêtes (CPU + Wait). Métrique clé de charge Oracle.</p></div>
-                    <div class="interp-block"><h4>Interprétation</h4><p class="interp">{{ advanced?.data_available ? 'La charge Oracle est mesurée à partir du DB Time et du nombre de sessions actives moyennes rapporté au nombre de CPUs.' : 'Les métriques avancées ne sont pas disponibles pour cette collecte.' }}</p></div>
-                    <div class="wait-block">
-                      <div class="card-head"><h3>Répartition des Attentes <span class="muted">(hors Idle)</span></h3></div>
-                      <div v-if="waitRows.length" class="wait-list">
-                        <div v-for="row in waitRows" :key="row.label" class="wait-row"><span class="wait-label">{{ row.label }}</span><div class="wait-bar"><div :style="{ width: barWidth(row.pct), background: row.color }"></div></div><span class="wait-val">{{ pct(row.pct) }}</span></div>
+                  <article class="content-card with-sep">
+                    <div class="card-head"><h3><i class="pi pi-chart-line card-ico-blue" aria-hidden="true"></i>Indicateurs Avancés</h3></div>
+                    <template v-if="advanced?.data_available">
+                      <div class="aas-box" :class="`t-${aasBox.tone}`">
+                        <div class="aas-box-head">
+                          <div class="aas-box-title">
+                            <i class="pi pi-wave-pulse" aria-hidden="true"></i>
+                            <span>Sessions Actives Moyennes (AAS)</span>
+                            <button type="button" class="aas-info" title="Qu'est-ce que l'AAS ? L'AAS (Average Active Sessions) représente le nombre moyen de sessions Oracle exécutant activement des requêtes SQL à un instant donné. AAS &lt; CPUs : capacité disponible. AAS ≈ CPUs : charge optimale. AAS &gt; CPUs : file d'attente CPU." aria-label="Qu'est-ce que l'AAS ?"><i class="pi pi-question-circle" aria-hidden="true"></i></button>
+                          </div>
+                          <span class="aas-badge" :class="`t-${aasBox.tone}`">{{ aasBox.badge }}</span>
+                        </div>
+                        <div class="aas-scale-top"><span>0</span><span class="aas-scale-mid">AAS / CPU = {{ fmtCo(aasBox.ratio) }}</span><span>2+</span></div>
+                        <div class="aas-track"><div :class="`t-${aasBox.tone}`" :style="{ width: `${aasBox.barWidth}%` }"></div></div>
+                        <div class="aas-scale-bottom" :class="{ idle: cpuIdle }"><span class="eff">Efficace</span><span class="sep">|</span><span class="sat">Saturé</span></div>
+                        <div class="aas-tiles">
+                          <div class="aas-tile"><p class="num" :class="`t-${aasBox.tone}`">{{ aasBox.aas }}</p><p class="lbl">AAS</p></div>
+                          <div class="aas-tile"><p class="num t-gray">{{ aasBox.cpuCount }}</p><p class="lbl">Nombre de CPUs</p></div>
+                          <div class="aas-tile"><p class="num" :class="`t-${aasBox.tone}`">{{ aasBox.ratio }}</p><p class="lbl">Ratio AAS/CPU</p></div>
+                        </div>
                       </div>
-                      <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Aucune attente collectée</p></div>
-                      <div v-if="waitRows.length" class="wait-legend"><span v-for="row in waitRows" :key="`legend-${row.label}`"><i class="lg" :style="{ background: row.color }"></i>{{ row.label }}</span></div>
-                    </div>
+                      <div class="dbtime-row">
+                        <div class="dbtime-line">
+                          <span class="dbtime-label"><i class="pi pi-clock" aria-hidden="true"></i>DB Time</span>
+                          <span class="dbtime-val">{{ fmtCo(advanced?.db_time_per_sec ?? 0) }}<span class="dbtime-unit"> sec/sec</span></span>
+                        </div>
+                        <p class="dbtime-desc">Temps total passé à traiter des requêtes (CPU + Wait). Métrique clé de charge Oracle.</p>
+                      </div>
+                      <div class="interp-box">
+                        <i class="pi pi-lightbulb" aria-hidden="true"></i>
+                        <div class="interp-body">
+                          <p class="interp-title">Interprétation</p>
+                          <p class="interp-text" :class="`t-${cpuInterpretation.tone}`">{{ cpuInterpretation.text }}</p>
+                        </div>
+                      </div>
+                      <div class="wait-block">
+                        <div class="wait-head"><h4><i class="pi pi-clock" aria-hidden="true"></i>Répartition des Attentes</h4><span class="wait-sub">(hors Idle)</span></div>
+                        <div v-if="waitRows.length" class="wait-list">
+                          <div v-for="row in waitRows" :key="row.label" class="wait-row"><span class="wait-label" :title="row.label">{{ row.label }}</span><div class="wait-bar"><div :style="{ width: barWidth(row.pct), background: row.color }"></div></div><span class="wait-val">{{ pct(row.pct) }}</span></div>
+                        </div>
+                        <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Aucune attente collectée</p></div>
+                        <div v-if="waitRows.length" class="wait-legend"><span v-for="row in waitRows" :key="`legend-${row.label}`"><i class="lg" :style="{ background: row.color }"></i>{{ row.label }}</span></div>
+                      </div>
+                    </template>
+                    <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Les métriques avancées ne sont pas disponibles pour cette collecte.</p></div>
                   </article>
                 </div>
 
-                <article class="content-card mt16">
-                  <div class="card-head row"><h3>Top Sessions par CPU</h3></div>
-                  <div v-if="topSessions.length" class="comp-list">
-                    <div v-for="(row, index) in topSessions" :key="`${row.sid}-${index}`" class="comp-row"><div><div class="comp-name">{{ row.username ?? '—' }}</div><div class="comp-tag">{{ row.program ?? row.event ?? '—' }}</div></div><div class="comp-size">{{ row.wait_class ?? '—' }}</div></div>
-                  </div>
-                  <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Aucune session consommatrice détectée</p></div>
-                  <div class="card-head row mt16"><h3>Top SQL par consommation CPU</h3><span class="muted">Cumul</span></div>
-                  <div v-if="topSql.length" class="comp-list">
-                    <div v-for="(row, index) in topSql" :key="`${row.sql_id}-${index}`" class="comp-row"><div><div class="comp-name">{{ row.sql_id ?? '—' }}</div><div class="comp-tag">{{ row.schema ?? row.sql_text ?? '—' }}</div></div><div class="comp-size">{{ fmt(row.cpu_seconds ?? null, 1) }} s</div></div>
-                  </div>
-                  <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Aucune donnée CPU disponible</p></div>
-                </article>
+                <div class="two-col mt16">
+                  <article class="content-card with-sep">
+                    <div class="card-head"><h3><i class="pi pi-users card-ico-orange" aria-hidden="true"></i>Top Sessions par CPU</h3></div>
+                    <div v-if="topSessions.length" class="sess-list">
+                      <div v-for="(row, index) in topSessions" :key="`${row.sid}-${index}`" class="sess-row">
+                        <div class="sess-left">
+                          <span class="sid-badge">{{ row.sid ?? '—' }}</span>
+                          <div class="sess-id">
+                            <p class="sess-name">{{ row.username ?? '—' }}</p>
+                            <p class="sess-prog" :title="row.program ?? ''">{{ row.program || 'N/A' }}</p>
+                          </div>
+                        </div>
+                        <div class="sess-right">
+                          <p class="sess-cpu">{{ fmtCo(row.cpu_seconds ?? 0) }}</p>
+                          <p class="sess-status" :class="{ active: row.status === 'ACTIVE' }">{{ row.status ?? '—' }}</p>
+                        </div>
+                      </div>
+                    </div>
+                    <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Aucune session consommatrice détectée</p></div>
+                  </article>
+
+                  <article class="content-card with-sep">
+                    <div class="card-head row">
+                      <h3><i class="pi pi-file card-ico-orange" aria-hidden="true"></i>Top SQL par consommation CPU</h3>
+                      <span class="cumul-pill" title="Valeurs cumulatives — Ces temps CPU sont cumulés depuis le chargement du SQL dans le shared pool (souvent depuis le dernier redémarrage de la base). Astuce : regardez le « CPU/exec » pour évaluer l'efficacité de chaque requête."><i class="pi pi-clock" aria-hidden="true"></i>Cumul</span>
+                    </div>
+                    <div v-if="topSql.length" class="sql-list">
+                      <div v-for="(row, index) in topSql" :key="`${row.sql_id}-${index}`" class="sql-row" :class="sqlTone(sqlPerExec(row))">
+                        <div class="sql-row-top">
+                          <div class="sql-row-badges">
+                            <span class="sid-badge">{{ row.sql_id ?? '—' }}</span>
+                            <span v-if="isPlsql(row.sql_text)" class="plsql-badge" title="Bloc PL/SQL (souvent un job planifié ou un batch) : un temps par exécution élevé y est fréquent et généralement attendu.">PL/SQL</span>
+                          </div>
+                          <div class="sql-row-nums">
+                            <span class="sql-total">{{ fmtCo(row.cpu_seconds ?? 0) }}</span>
+                            <span class="sql-perexec" :class="`t-${sqlTone(sqlPerExec(row))}`">({{ perExecLabel(sqlPerExec(row)) }}/exec)</span>
+                          </div>
+                        </div>
+                        <p class="sql-text" :title="row.sql_text ?? ''">{{ row.sql_text || '—' }}</p>
+                        <div class="sql-meta">
+                          <span>Exécutions: {{ fmtInt(asNumber(row.executions) ?? 0) }}</span>
+                          <span>{{ row.schema ?? '—' }}</span>
+                        </div>
+                      </div>
+                      <div class="sql-legend">
+                        <div class="sql-legend-row">
+                          <span class="sql-legend-title">CPU par exécution :</span>
+                          <span class="sql-leg"><i class="lg" style="background:#4ade80"></i>&lt; 10 ms</span>
+                          <span class="sql-leg"><i class="lg" style="background:#facc15"></i>10-100 ms</span>
+                          <span class="sql-leg"><i class="lg" style="background:#fb923c"></i>100 ms - 1 s</span>
+                          <span class="sql-leg"><i class="lg" style="background:#f87171"></i>≥ 1 s</span>
+                        </div>
+                        <p class="sql-note">Un temps par exécution élevé signale une requête à examiner, pas une alerte : c'est courant et généralement attendu pour les batchs et jobs planifiés (PL/SQL).</p>
+                      </div>
+                    </div>
+                    <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Aucune donnée CPU disponible</p></div>
+                  </article>
+                </div>
               </div>
 
               <!-- IO & CACHE -->
               <div v-else-if="activeTab === 'io'" class="tab-pane">
-                <div class="info-banner info"><i class="pi pi-info-circle"></i><div><strong>{{ ioStats?.data_available ? 'Statistiques I/O cumulées depuis le démarrage de l’instance.' : 'Statistiques I/O indisponibles pour cette collecte.' }}</strong></div></div>
+                <div v-if="loadState.isDbIdle" class="info-banner idle"><i class="pi pi-info-circle"></i><div><p>Base peu active — les statistiques I/O cumulées reflètent l'historique depuis le démarrage.</p></div></div>
                 <div class="two-col">
-                  <article class="content-card">
-                    <div class="card-head row"><h3>Buffer Cache</h3><span class="status-pill info">{{ cache?.data_available ? 'Réel' : 'Indisponible' }}</span></div>
-                    <div class="cache-hit"><span>Hit Ratio</span><strong>{{ pct(bufferCache?.hit_ratio ?? null) }}</strong></div>
-                    <div class="big-bar blue"><div :style="{ width: barWidth(bufferCache?.hit_ratio ?? null) }"></div></div>
-                    <p class="cache-desc">Pourcentage de lectures satisfaites depuis le cache mémoire</p>
-                    <div class="kv-grid three mt12">
-                      <div class="kv"><span>Lectures logiques</span><strong>{{ fmtInt(bufferCache?.logical_reads ?? null) }}</strong></div>
-                      <div class="kv"><span>Lectures physiques</span><strong>{{ fmtInt(bufferCache?.physical_reads ?? null) }}</strong></div>
-                      <div class="kv"><span>Lectures évitées</span><strong>{{ fmtInt(bufferAvoided) }} ({{ pct(bufferCache?.hit_ratio ?? null) }})</strong></div>
+                  <article class="content-card with-sep">
+                    <div class="card-head row">
+                      <h3><i class="pi pi-database card-ico-blue" aria-hidden="true"></i>Buffer Cache</h3>
+                      <span class="cache-badge" :class="`t-${cacheView(bufferCache?.hit_ratio ?? null).tone}`">{{ cacheView(bufferCache?.hit_ratio ?? null).label }}</span>
                     </div>
-                    <p class="small-note mt12">Valeurs cumulées depuis le démarrage de l'instance</p>
-                    <div class="ok-note"><i class="pi pi-check-circle"></i>{{ cache?.data_available ? 'Taux de succès du cache mémoire mesuré depuis V$SYSSTAT.' : 'Aucune donnée de cache disponible.' }}</div>
+                    <div class="cache-block">
+                      <div class="cache-hit-row">
+                        <span class="cache-hit-label" title="Qu'est-ce que le Buffer Cache ? Le Buffer Cache stocke les blocs de données en mémoire pour éviter les lectures disque coûteuses. Plus le Hit Ratio est élevé, plus la base est performante. Seuils : ≥95% Excellent | ≥90% Optimal | ≥85% À surveiller | ≥80% Attention | <80% Critique">Hit Ratio<i class="pi pi-info-circle cache-info" aria-hidden="true"></i></span>
+                        <span class="cache-hit-val" :style="{ color: cacheValueColor(cacheView(bufferCache?.hit_ratio ?? null).tone) }">{{ pct(bufferCache?.hit_ratio ?? null) }}</span>
+                      </div>
+                      <div class="cache-bar"><div :style="{ width: barWidth(bufferCache?.hit_ratio ?? null), background: cacheBarColor(cacheView(bufferCache?.hit_ratio ?? null).tone) }"></div></div>
+                      <p class="cache-desc">Pourcentage de lectures satisfaites depuis le cache mémoire</p>
+                      <div class="cache-kv">
+                        <div class="cache-kv-row"><span>Lectures logiques</span><strong>{{ fmtInt(bufferCache?.logical_reads ?? null) }}</strong></div>
+                        <div class="cache-kv-row"><span>Lectures physiques</span><strong>{{ fmtInt(bufferCache?.physical_reads ?? null) }}</strong></div>
+                        <div class="cache-kv-row accent" :class="avoidedTone(bufferCache?.hit_ratio ?? null)">
+                          <span class="cache-kv-label"><i class="pi" :class="(bufferCache?.hit_ratio ?? 0) >= 90 ? 'pi-check-circle' : 'pi-exclamation-triangle'" aria-hidden="true"></i>Lectures évitées</span>
+                          <strong>{{ fmtInt(bufferAvoided) }} ({{ pct(bufferCache?.hit_ratio ?? null) }})</strong>
+                        </div>
+                        <p class="cum-note"><i class="pi pi-info-circle" aria-hidden="true"></i>Valeurs cumulées depuis le démarrage de l'instance</p>
+                      </div>
+                    </div>
+                    <div class="cache-interp">
+                      <i class="pi" :class="bufferInterp.tone === 'green' ? 'pi-check-circle' : 'pi-exclamation-triangle'" :style="{ color: cacheBarColor(bufferInterp.tone) }" aria-hidden="true"></i>
+                      <div class="cache-interp-body">
+                        <span class="cache-interp-text">{{ bufferInterp.text }}</span>
+                        <p v-if="bufferInterp.note" class="cache-interp-note">{{ bufferInterp.note }}</p>
+                      </div>
+                    </div>
                   </article>
-                  <article class="content-card">
-                    <div class="card-head row"><h3>Library Cache</h3><span class="status-pill info">{{ cache?.data_available ? 'Réel' : 'Indisponible' }}</span></div>
-                    <div class="cache-hit"><span>Hit Ratio</span><strong>{{ pct(libraryCache?.hit_ratio ?? null) }}</strong></div>
-                    <div class="big-bar blue"><div :style="{ width: barWidth(libraryCache?.hit_ratio ?? null) }"></div></div>
-                    <p class="cache-desc">Pourcentage de requêtes SQL réutilisées sans recompilation</p>
-                    <div class="kv-grid three mt12">
-                      <div class="kv"><span>Pins (exécutions)</span><strong>{{ fmtInt(libraryCache?.pins ?? null) }}</strong></div>
-                      <div class="kv"><span>Hits (réutilisations)</span><strong>{{ fmtInt(libraryCache?.hits ?? null) }}</strong></div>
-                      <div class="kv"><span>Reloads (recompilations)</span><strong>{{ fmtInt(libraryCache?.reloads ?? null) }} ({{ pct(libraryReloadPct) }})</strong></div>
+
+                  <article class="content-card with-sep">
+                    <div class="card-head row">
+                      <h3><i class="pi pi-book card-ico-blue" aria-hidden="true"></i>Library Cache</h3>
+                      <span class="cache-badge" :class="`t-${cacheView(libraryCache?.hit_ratio ?? null).tone}`">{{ cacheView(libraryCache?.hit_ratio ?? null).label }}</span>
                     </div>
-                    <p class="small-note mt12">Valeurs cumulées depuis le démarrage de l'instance</p>
-                    <div class="ok-note"><i class="pi pi-check-circle"></i>{{ cache?.data_available ? 'Taux de réutilisation des plans SQL mesuré depuis V$LIBRARYCACHE.' : 'Aucune donnée de library cache disponible.' }}</div>
+                    <div class="cache-block">
+                      <div class="cache-hit-row">
+                        <span class="cache-hit-label" title="Qu'est-ce que le Library Cache ? Le Library Cache stocke les plans d'exécution SQL analysés. Un bon ratio évite les recompilations coûteuses (hard parse). Pins = nombre total de demandes d'exécution SQL. Reloads = recompilations forcées (à minimiser).">Hit Ratio<i class="pi pi-info-circle cache-info" aria-hidden="true"></i></span>
+                        <span class="cache-hit-val" :style="{ color: cacheValueColor(cacheView(libraryCache?.hit_ratio ?? null).tone) }">{{ pct(libraryCache?.hit_ratio ?? null) }}</span>
+                      </div>
+                      <div class="cache-bar"><div :style="{ width: barWidth(libraryCache?.hit_ratio ?? null), background: cacheBarColor(cacheView(libraryCache?.hit_ratio ?? null).tone) }"></div></div>
+                      <p class="cache-desc">Pourcentage de requêtes SQL réutilisées sans recompilation</p>
+                      <div class="cache-kv">
+                        <div class="cache-kv-row"><span>Pins (exécutions)</span><strong>{{ fmtInt(libraryCache?.pins ?? null) }}</strong></div>
+                        <div class="cache-kv-row"><span>Hits (réutilisations)</span><strong>{{ fmtInt(libraryCache?.hits ?? null) }}</strong></div>
+                        <div class="cache-kv-row" :class="{ accent: reloadsAttention }">
+                          <span class="cache-kv-label">Reloads (recompilations)</span>
+                          <strong>{{ fmtInt(libraryCache?.reloads ?? null) }} ({{ pct(libraryReloadPct) }})</strong>
+                        </div>
+                        <p class="cum-note"><i class="pi pi-info-circle" aria-hidden="true"></i>Valeurs cumulées depuis le démarrage de l'instance</p>
+                      </div>
+                    </div>
+                    <div class="cache-interp">
+                      <i class="pi" :class="libraryInterp.tone === 'green' ? 'pi-check-circle' : 'pi-exclamation-triangle'" :style="{ color: cacheBarColor(libraryInterp.tone) }" aria-hidden="true"></i>
+                      <div class="cache-interp-body">
+                        <span class="cache-interp-text">{{ libraryInterp.text }}</span>
+                        <p v-if="libraryInterp.note" class="cache-interp-note" :class="libraryInterp.noteTone">{{ libraryInterp.note }}</p>
+                      </div>
+                    </div>
                   </article>
                 </div>
 
-                <article class="content-card mt16">
-                  <div class="card-head"><h3>Activité I/O disque</h3></div>
-                  <div class="io-stats">
-                    <div class="io-stat"><div class="io-val blue">{{ fmtInt(ioStats?.physical_reads ?? null) }}</div><div class="io-lbl">Lectures physiques</div></div>
-                    <div class="io-stat"><div class="io-val purple">{{ fmtInt(ioStats?.physical_writes ?? null) }}</div><div class="io-lbl">Écritures physiques</div></div>
-                    <div class="io-stat"><div class="io-val green">{{ fmtInt(ioStats?.logical_reads ?? null) }}</div><div class="io-lbl">Lectures logiques</div></div>
-                    <div class="io-stat"><div class="io-val">{{ pct(ioStats?.cache_hit_ratio ?? null) }}</div><div class="io-lbl">Hit Ratio I/O</div></div>
+                <article class="content-card with-sep mt16">
+                  <div class="card-head"><h3><i class="pi pi-server card-ico-slate" aria-hidden="true"></i>Activité I/O disque</h3></div>
+                  <div class="io-tiles">
+                    <div class="io-tile blue"><i class="pi pi-server" aria-hidden="true"></i><p class="v">{{ fmtCo(ioActivity.reads) }}</p><p class="l">Lectures physiques</p></div>
+                    <div class="io-tile green"><i class="pi pi-save" aria-hidden="true"></i><p class="v">{{ fmtCo(ioActivity.writes) }}</p><p class="l">Écritures physiques</p></div>
+                    <div class="io-tile slate"><i class="pi pi-database" aria-hidden="true"></i><p class="v">{{ fmtCo(ioActivity.logical) }}</p><p class="l">Lectures logiques</p></div>
                   </div>
-                  <h4 class="sub-title">Ratio Lectures / Écritures</h4>
-                  <div class="ratio-bar"><div class="r-read" :style="{ width: barWidth(ioRatio.read) }"></div><div class="r-write" :style="{ width: barWidth(ioRatio.write) }"></div></div>
-                  <div class="ratio-legend"><span><i class="lg blue"></i>Lectures: {{ pct(ioRatio.read) }}</span><span><i class="lg purple"></i>Écritures: {{ pct(ioRatio.write) }}</span></div>
-                  <p class="small-note mt12">Valeurs cumulées depuis le démarrage de l'instance</p>
+                  <div v-if="ioActivity.hasData" class="ratio-box">
+                    <h5 class="ratio-title"><i class="pi pi-chart-bar" aria-hidden="true"></i>Ratio Lectures / Écritures</h5>
+                    <div class="ratio-track">
+                      <div class="r-read" :style="{ width: `${ioActivity.readPct}%` }" :title="`Lectures: ${ioActivity.readPct.toFixed(1)}%`"></div>
+                      <div class="r-write" :style="{ width: `${ioActivity.writePct}%` }" :title="`Écritures: ${ioActivity.writePct.toFixed(1)}%`"></div>
+                    </div>
+                    <div class="ratio-legend2"><span class="rl-read">● Lectures: {{ ioActivity.readPct.toFixed(1) }}%</span><span class="rl-write">● Écritures: {{ ioActivity.writePct.toFixed(1) }}%</span></div>
+                  </div>
+                  <p class="cum-note"><i class="pi pi-info-circle" aria-hidden="true"></i>Valeurs cumulées depuis le démarrage de l'instance</p>
                 </article>
 
-                <article class="content-card mt16">
-                  <div class="card-head"><h3>Top segments par I/O</h3></div>
-                  <div v-if="topSegments.length" class="seg-list">
-                    <div v-for="(segment, index) in topSegments" :key="`${segment.name}-${index}`" class="seg-row"><div class="seg-main"><div class="seg-name">{{ segment.name }}</div><div class="seg-meta">{{ segment.meta }}</div></div><div class="seg-stats"><div class="seg-total">{{ fmtInt(segment.total) }} <small>Total I/O</small></div><div class="seg-sub">Lectures: {{ fmtInt(segment.reads) }} · Écritures: {{ fmtInt(segment.writes) }}</div></div></div>
+                <article class="content-card with-sep mt16">
+                  <div class="card-head"><h3><i class="pi pi-chart-bar card-ico-slate" aria-hidden="true"></i>Top segments par I/O</h3></div>
+                  <div v-if="topSegments.length" class="seg-list2">
+                    <div v-for="(seg, index) in topSegments" :key="`${seg.name}-${index}`" class="seg-card">
+                      <div class="seg-card-top">
+                        <div class="seg-card-id">
+                          <p class="seg-card-name">{{ seg.name }}</p>
+                          <p class="seg-card-meta">{{ seg.meta }}</p>
+                        </div>
+                        <span class="seg-pill">{{ fmtCo(seg.total ?? 0) }} Total I/O</span>
+                      </div>
+                      <div class="seg-track">
+                        <div class="sr" :style="{ width: segWidth(seg, 'reads') }"></div>
+                        <div class="sw" :style="{ width: segWidth(seg, 'writes') }"></div>
+                      </div>
+                      <div class="seg-legend">
+                        <span><i class="seg-dot rd"></i>Lectures: {{ fmtCo(seg.reads) }}</span>
+                        <span><i class="seg-dot wr"></i>Écritures: {{ fmtCo(seg.writes) }}</span>
+                      </div>
+                    </div>
+                    <p class="cum-note"><i class="pi pi-info-circle" aria-hidden="true"></i>Valeurs cumulées depuis le démarrage de l'instance</p>
                   </div>
                   <div v-else class="empty-panel small"><i class="pi pi-inbox"></i><p>Aucun segment I/O collecté</p></div>
-                  <p class="small-note mt12">Valeurs cumulées depuis le démarrage de l'instance</p>
                 </article>
               </div>
 
               <!-- HELP -->
               <div v-else class="tab-pane">
-                <article class="content-card">
-                  <div class="guide-head">
-                    <div><h3>Guide de Performance Oracle</h3><p>Guide complet • 12 modules • Du débutant à l'expert</p></div>
-                    <div class="guide-meta"><span class="count-pill orange">12/12 sections ouvertes</span></div>
-                  </div>
-                  <div class="guide-toc">
-                    <div class="toc-title">Sommaire - Cliquez pour naviguer</div>
-                    <div class="toc-grid">
-                      <a href="#g1" class="toc-item"><span>1</span>Glossaire Rapide</a>
-                      <a href="#g2" class="toc-item"><span>2</span>Qu'est-ce que la Performance Oracle ?</a>
-                      <a href="#g3" class="toc-item"><span>3</span>Pourquoi la Performance est Critique</a>
-                      <a href="#g4" class="toc-item"><span>4</span>Architecture Mémoire Oracle</a>
-                      <a href="#g5" class="toc-item"><span>5</span>Meilleures Pratiques</a>
-                      <a href="#g6" class="toc-item"><span>6</span>Commandes SQL Essentielles</a>
-                      <a href="#g7" class="toc-item"><span>7</span>Stratégies de Dimensionnement</a>
-                      <a href="#g8" class="toc-item"><span>8</span>Scénarios d'Urgence</a>
-                      <a href="#g9" class="toc-item"><span>9</span>Arbre de Décision</a>
-                      <a href="#g10" class="toc-item"><span>10</span>Vérifier les Données oradbmon</a>
-                      <a href="#g11" class="toc-item"><span>11</span>Checklist de Maintenance</a>
-                      <a href="#g12" class="toc-item"><span>12</span>Questions Fréquentes</a>
-                    </div>
-                  </div>
-
-                  <div class="guide-sections">
-                    <section id="g1" class="gsec"><div class="gsec-head"><span class="gnum">1</span><h4>Glossaire Rapide</h4><span class="glevel beg">Débutant</span></div><div class="gbody glossary"><div class="gterm"><dt>SGA (System Global Area)</dt><dd>Zone mémoire partagée par tous les processus Oracle. Contient le Buffer Cache (blocs de données), le Shared Pool (plans SQL, dictionnaire) et le Redo Log Buffer. Dimensionnée par SGA_TARGET ou MEMORY_TARGET.</dd></div><div class="gterm"><dt>PGA (Program Global Area)</dt><dd>Zone mémoire privée de chaque processus serveur Oracle. Utilisée pour les tris (sort area), jointures hash et opérations temporaires. Dimensionnée par PGA_AGGREGATE_TARGET.</dd></div><div class="gterm"><dt>Buffer Cache</dt><dd>Sous-composant majeur de la SGA stockant les blocs de données en mémoire. Un Hit Ratio &gt; 95% signifie que la plupart des lectures évitent le disque.</dd></div><div class="gterm"><dt>Library Cache</dt><dd>Sous-composant du Shared Pool stockant les plans d'exécution SQL analysés. Un bon ratio de réutilisation évite les hard parse coûteux.</dd></div><div class="gterm"><dt>Hit Ratio (Taux de succès)</dt><dd>Pourcentage de demandes satisfaites depuis le cache mémoire sans accès disque. Objectif : &gt; 95% pour le Buffer Cache, &gt; 99% pour le Library Cache.</dd></div><div class="gterm"><dt>Wait Class</dt><dd>Classification Oracle des événements d'attente : User I/O, System I/O, Concurrency, Application, Configuration, Network, Commit, Administrative, Scheduler, Cluster, Other.</dd></div><div class="gterm"><dt>DB Time</dt><dd>Temps total passé par Oracle à traiter les requêtes utilisateurs. DB Time = CPU Time + Wait Time. Métrique principale de charge.</dd></div><div class="gterm"><dt>Sessions</dt><dd>Connexions utilisateur à la base de données, visibles dans V$SESSION. Chaque session consomme de la PGA et un slot PROCESSES.</dd></div><div class="gterm"><dt>Transactions Par Seconde (TPS)</dt><dd>Nombre de COMMIT/ROLLBACK par seconde. Indicateur clé de l'activité transactionnelle.</dd></div><div class="gterm"><dt>AWR (Automatic Workload Repository)</dt><dd>Référentiel Oracle collectant automatiquement les statistiques de performance. Les rapports AWR sont la référence pour l'analyse de performance.</dd></div><div class="gterm"><dt>Redo Log Buffer</dt><dd>Tampon circulaire en SGA enregistrant toutes les modifications avant écriture par LGWR dans les Redo Logs sur disque.</dd></div><div class="gterm"><dt>Hard Parse vs Soft Parse</dt><dd>Hard Parse = analyse complète d'une requête SQL — coûteux. Soft Parse = réutilisation d'un plan du Library Cache — rapide. Objectif : Soft Parse &gt; 95%.</dd></div></div></section>
-
-                    <section id="g2" class="gsec"><div class="gsec-head"><span class="gnum">2</span><h4>Qu'est-ce que la Performance Oracle ?</h4><span class="glevel beg">Débutant</span></div><div class="gbody"><p>La performance Oracle mesure la capacité de la base de données à répondre rapidement et efficacement aux requêtes des utilisateurs. Elle repose sur l'équilibre entre les ressources mémoire, CPU, I/O disque et le nombre de sessions actives.</p><div class="gcard"><h5>Mémoire — SGA et PGA</h5><p>La SGA est la mémoire partagée : Buffer Cache pour les données, Shared Pool pour les plans SQL, Redo Log Buffer pour les transactions. La PGA est privée à chaque session pour les tris et jointures.</p></div><div class="gcard"><h5>CPU et I/O — Les ressources physiques</h5><p>Les processus Oracle consomment du CPU pour exécuter le SQL. Les I/O disque sont 100 à 1000 fois plus lents que la mémoire — le Buffer Cache existe pour limiter les accès disque.</p></div><div class="gcard"><h5>Sessions et Transactions — La charge applicative</h5><p>Chaque connexion consomme des ressources (PGA, CPU, slots). Le débit transactionnel (TPS) reflète l'activité réelle.</p></div></div></section>
-
-                    <section id="g3" class="gsec"><div class="gsec-head"><span class="gnum">3</span><h4>Pourquoi la Performance est Critique</h4><span class="glevel beg">Débutant</span></div><div class="gbody"><div class="gcard warn"><h5>Impact sur la disponibilité</h5><p>L'erreur ORA-04031 (Shared Pool saturé) empêche toutes les nouvelles requêtes SQL. ORA-00018 bloque les nouvelles connexions.</p><ul><li>ORA-04031 : Shared Pool saturé — toutes les requêtes SQL échouent</li><li>ORA-00018 : sessions maximum — nouveaux utilisateurs refusés</li><li>Solution urgente : augmenter SGA_TARGET ou libérer les sessions inactives</li></ul></div><div class="gcard"><h5>Impact sur les temps de réponse</h5><p>Un Buffer Cache Hit Ratio &lt; 80% multiplie les temps de réponse. Un CPU &gt; 90% de manière prolongée génère des files d'attente.</p></div><div class="gcard"><h5>Impact sur la capacité de traitement</h5><p>Des requêtes SQL non optimisées consomment plus de CPU, mémoire et I/O que nécessaire. L'effet est cumulatif.</p></div></div></section>
-
-                    <section id="g4" class="gsec"><div class="gsec-head"><span class="gnum">4</span><h4>Architecture Mémoire Oracle</h4><span class="glevel int">Intermédiaire</span></div><div class="gbody"><p>L'instance Oracle organise sa mémoire en deux grandes zones : la SGA (partagée) et la PGA (privée par session).</p><pre class="arch">┌──────────────────────────────────────────────────────────┐
-│                      INSTANCE ORACLE                      │
-│  ┌──────────────── SGA (Partagée) ──────────────────┐    │
-│  │  ┌─────────────┐  ┌──────────────────────────┐   │    │
-│  │  │ Buffer Cache│  │ Shared Pool              │   │    │
-│  │  │ (blocs data)│  │ ├─ Library Cache (SQL)   │   │    │
-│  │  │             │  │ ├─ Dictionary Cache      │   │    │
-│  │  └─────────────┘  └──────────────────────────┘   │    │
-│  │  ┌───────────────┐ ┌──────────┐ ┌──────────┐    │    │
-│  │  │ Redo Log Buf  │ │ Large Pool│ │ Java Pool│   │    │
-│  │  └───────────────┘ └──────────┘ └──────────┘    │    │
-│  └───────────────────────────────────────────────────┘    │
-│  ┌──── PGA (Privée par session) ─────────────────────┐    │
-│  │ Session 1 | Session 2 | ... | Session N           │    │
-│  │ (tris, hash join, temp) PGA_AGGREGATE_TARGET       │    │
-│  └───────────────────────────────────────────────────┘    │
-└──────────────────────────────────────────────────────────┘</pre><div class="gcard"><h5>Buffer Cache</h5><p>Stocke les blocs de données les plus récemment utilisés. Un ratio &gt; 95% est optimal.</p></div><div class="gcard"><h5>Shared Pool</h5><p>Contient le Library Cache (plans SQL) et le Dictionary Cache (métadonnées).</p></div><div class="gcard"><h5>Redo Log Buffer</h5><p>Enregistre les modifications en mémoire avant écriture dans les Redo Logs sur disque.</p></div><div class="gcard"><h5>PGA (par session)</h5><p>Mémoire privée pour tris, jointures hash et stockage temporaire. Cible globale : PGA_AGGREGATE_TARGET.</p></div></div></section>
-
-                    <section id="g5" class="gsec"><div class="gsec-head"><span class="gnum">5</span><h4>Meilleures Pratiques</h4><span class="glevel int">Intermédiaire</span></div><div class="gbody"><ol class="gsteps"><li><strong>Utiliser MEMORY_TARGET ou SGA_TARGET</strong><span>Laissez Oracle gérer automatiquement la répartition mémoire entre les composants SGA.</span></li><li><strong>Surveiller le Buffer Cache Hit Ratio</strong><span>Objectif &gt; 95%. En dessous de 90%, augmentez SGA_TARGET.</span></li><li><strong>Dimensionner la PGA selon les sessions</strong><span>PGA_AGGREGATE_TARGET ≈ 20-30% de la mémoire système selon charge.</span></li><li><strong>Identifier les requêtes SQL consommatrices</strong><span>Utilisez V$SQL/V$SQLSTATS pour cibler le top requêtes CPU/I/O.</span></li><li><strong>Surveiller les Wait Events</strong><span>Concentrez-vous sur les wait classes non-Idle pour trouver les vrais goulots.</span></li><li><strong>Configurer IDLE_TIME pour les sessions zombies</strong><span>Déconnectez automatiquement les sessions inactives pour libérer PGA/slots.</span></li><li><strong>Générer des rapports AWR/ADDM</strong><span>Référence Oracle pour analyse périodique et détection de régressions.</span></li></ol></div></section>
-
-                    <section id="g6" class="gsec"><div class="gsec-head"><span class="gnum">6</span><h4>Commandes SQL Essentielles</h4><span class="glevel exp">Expert</span></div><div class="gbody"><div class="sql-block"><div class="sql-title">Configuration SGA/PGA actuelle<button type="button" class="sql-copy" aria-label="Copier le SQL" title="Copier le SQL" @click="copySql"><i class="pi pi-copy"></i></button></div><pre>SHOW PARAMETER sga_target;
-SHOW PARAMETER pga_aggregate_target;
-SHOW PARAMETER memory_target;
-
-SELECT component, current_size/1024/1024 AS size_mb
-FROM v$sga_dynamic_components
-WHERE current_size > 0
-ORDER BY current_size DESC;</pre></div><div class="sql-block"><div class="sql-title">Statistiques PGA<button type="button" class="sql-copy" aria-label="Copier le SQL" title="Copier le SQL" @click="copySql"><i class="pi pi-copy"></i></button></div><pre>SELECT name, value/1024/1024 AS value_mb
-FROM v$pgastat
-WHERE name IN ('aggregate PGA target parameter','total PGA allocated','maximum PGA allocated','total PGA used for auto workareas');</pre></div><div class="sql-block"><div class="sql-title">Sessions actives<button type="button" class="sql-copy" aria-label="Copier le SQL" title="Copier le SQL" @click="copySql"><i class="pi pi-copy"></i></button></div><pre>SELECT sid, serial#, username, status, program, wait_class, event, seconds_in_wait, sql_id
-FROM v$session
-WHERE type='USER' AND status='ACTIVE' AND wait_class!='Idle'
-ORDER BY last_call_et DESC;</pre></div></div></section>
-
-                    <section id="g7" class="gsec"><div class="gsec-head"><span class="gnum">7</span><h4>Stratégies de Dimensionnement</h4><span class="glevel int">Intermédiaire</span></div><div class="gbody"><p>Dimensionnez SGA/PGA selon la charge réelle, la mémoire OS disponible et les patterns applicatifs. Privilégiez la gestion automatique (SGA_TARGET/MEMORY_TARGET) puis ajustez avec les advisories (V$SGA_TARGET_ADVICE, V$PGA_TARGET_ADVICE).</p></div></section>
-                    <section id="g8" class="gsec"><div class="gsec-head"><span class="gnum">8</span><h4>Scénarios d'Urgence</h4><span class="glevel exp">Expert</span></div><div class="gbody"><div class="gcard warn"><h5>ORA-04031 / Shared Pool saturé</h5><p>Identifier les requêtes non partagées, purger si nécessaire, augmenter SGA_TARGET/SHARED_POOL_SIZE.</p></div><div class="gcard warn"><h5>ORA-00018 / Limite sessions</h5><p>Auditer sessions zombies, terminer sessions inutiles, ajuster PROCESSES/SESSIONS après analyse.</p></div></div></section>
-                    <section id="g9" class="gsec"><div class="gsec-head"><span class="gnum">9</span><h4>Arbre de Décision</h4><span class="glevel int">Intermédiaire</span></div><div class="gbody"><p>Commencez par DB Time/AAS, puis isolez CPU vs Wait Time, identifiez wait class dominante, puis descendez au SQL/segment/session responsable.</p></div></section>
-                    <section id="g10" class="gsec"><div class="gsec-head"><span class="gnum">10</span><h4>Vérifier les Données oradbmon</h4><span class="glevel beg">Débutant</span></div><div class="gbody"><p>Comparez les métriques affichées avec V$SYSSTAT, V$SYSTEM_EVENT, V$PGASTAT, V$SGA_DYNAMIC_COMPONENTS pour valider la cohérence des collectes.</p></div></section>
-                    <section id="g11" class="gsec"><div class="gsec-head"><span class="gnum">11</span><h4>Checklist de Maintenance</h4><span class="glevel int">Intermédiaire</span></div><div class="gbody"><ul class="gcheck"><li>Contrôler SGA/PGA/CPU/AAS hebdomadairement</li><li>Vérifier top SQL et plans régressés</li><li>Auditer sessions zombies et profils IDLE_TIME</li><li>Revoir wait events et I/O segments</li></ul></div></section>
-                    <section id="g12" class="gsec"><div class="gsec-head"><span class="gnum">12</span><h4>Questions Fréquentes</h4><span class="glevel beg">Débutant</span></div><div class="gbody"><div class="gcard"><h5>Un Hit Ratio élevé garantit-il de bonnes performances ?</h5><p>Non. Il faut corréler avec DB Time, waits, latence I/O, contention et SQL coûteux.</p></div><div class="gcard"><h5>Faut-il toujours augmenter la SGA ?</h5><p>Non. Utilisez les advisories et l’analyse de cause racine avant tout redimensionnement.</p></div></div></section>
-                  </div>
-                </article>
+                <SupervisionHelpGuide />
               </div>
             </div>
           </section>
@@ -1607,12 +2033,12 @@ ORDER BY last_call_et DESC;</pre></div></div></section>
 .hover-desc{margin:0 0 .75rem;font-size:.875rem;color:#374151;line-height:1.5}.hover-verdict{margin:0 0 .85rem;padding:.7rem .75rem;background:#fff7ed;border:1px solid var(--perf-orange-200);border-radius:.55rem}.hover-verdict-title{margin:0 0 .3rem;font-size:.8rem;font-weight:700;color:#9a3412;line-height:1.35}.hover-verdict-text{margin:0;font-size:.77rem;color:#c2410c;line-height:1.45}
 .hover-repart{display:flex;flex-direction:column;gap:.55rem}.hover-repart-title{margin:0 0 .1rem;font-size:.72rem;font-weight:700;color:var(--perf-muted);text-transform:uppercase;letter-spacing:.03em}.hover-repart-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;font-size:.875rem;color:#374151}.hover-repart-row .left{display:inline-flex;align-items:center;gap:.5rem;min-width:0}.hover-repart-row .left .muted{color:var(--perf-muted)}.hover-repart-row .val{font-weight:700}.hover-repart-row .crit,.hover-repart-row i.crit{color:#dc2626}.hover-repart-row .warn,.hover-repart-row i.warn{color:#ca8a04}.hover-repart-row .good,.hover-repart-row i.good{color:#16a34a}
 .hover-sep{height:1px;background:var(--perf-border);margin:.85rem 0}.hover-calc-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:.5rem;padding:.65rem .75rem;border:0;border-radius:.55rem;background:#eff6ff;color:#2563eb;font-size:.875rem;font-weight:600;cursor:pointer}.hover-calc-btn:hover{background:#dbeafe;color:#1d4ed8}.hover-foot{margin:.55rem 0 0;font-size:.72rem;color:#9ca3af;text-align:center;line-height:1.4;font-style:italic}
-.db-top-right{display:flex;align-items:center;justify-content:flex-end;gap:1rem}.header-actions{display:flex;align-items:center;gap:.5rem}.update-block{display:flex;flex-direction:column;align-items:flex-end;gap:.35rem}.update-line{font-size:.75rem;color:#4b5563;display:flex;align-items:center;gap:.35rem;white-space:nowrap}.update-line i{color:#9ca3af;font-size:.8rem}.update-controls{display:flex;align-items:center;gap:.4rem}.mode-btn{display:inline-flex;align-items:center;gap:.45rem;padding:.4rem .65rem;font-size:.75rem;color:#374151;background:#fff;border:1px solid var(--perf-border);border-radius:.375rem}.mode-btn i{font-size:.7rem;color:#9ca3af}.refresh-btn{width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--perf-border);background:#fff;color:#6b7280;border-radius:.375rem;cursor:pointer;transition:border-color .18s ease,color .18s ease,background-color .18s ease,transform .18s ease}.refresh-btn:hover:not(:disabled){border-color:#fdba74;color:var(--perf-orange);background:#fff7ed;transform:rotate(20deg)}.refresh-btn:active:not(:disabled){transform:rotate(45deg)}
+.db-top-right{display:flex;align-items:center;justify-content:flex-end;gap:1rem}.header-actions{display:flex;align-items:center;gap:.5rem}
 .db-header-bottom{display:flex;align-items:center;justify-content:flex-start;gap:1.5rem;padding:.375rem 2rem;background:rgba(255,247,237,.6);border-top:1px solid #ffedd5}.meta-row{display:flex;align-items:center;gap:1.5rem;font-size:.75rem;color:#374151;flex-wrap:wrap}.meta-item{display:inline-flex;align-items:center;gap:.35rem}.meta-label{color:var(--perf-muted)}.meta-row strong{font-weight:600;color:var(--perf-text)}.meta-sep{color:#fdba74}.meta-ico{color:#9ca3af;font-size:.75rem}
 .ghost-btn{display:inline-flex;align-items:center;gap:.45rem;height:32px;padding:0 .75rem;border:1px solid #d1d5db;background:#fff;color:#374151;border-radius:.375rem;font-size:.875rem;font-weight:600}.ghost-btn.danger{color:#b91c1c;border-color:#fca5a5}.ghost-btn i{font-size:.9rem;color:currentColor}.ghost-btn:disabled{opacity:.7;cursor:not-allowed}
 .detail-content{padding:1.5rem 2rem 2rem}
 .panel,.content-card{background:var(--perf-card);border:1px solid var(--perf-border);border-radius:.75rem;box-shadow:0 2px 8px rgba(0,0,0,.08)}
-.perf-hero-card{overflow:hidden;border-radius:.75rem;margin-bottom:1.5rem;box-shadow:0 10px 24px rgba(15,23,42,.08)}
+.perf-hero-card{overflow:hidden;border-radius:.75rem;margin-bottom:1.5rem;box-shadow:0 10px 24px rgba(15,23,42,.08);transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}.perf-hero-card.perf-hero-card:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
 .perf-hero-bar{height:.5rem;transition:width .3s ease}.perf-hero-bar.tone-good{background:linear-gradient(90deg,#4ade80,#16a34a)}.perf-hero-bar.tone-warn{background:linear-gradient(90deg,#facc15,#ca8a04)}.perf-hero-bar.tone-orange{background:linear-gradient(90deg,#fb923c,#ea580c)}.perf-hero-bar.tone-crit{background:linear-gradient(90deg,#f87171,#dc2626)}.perf-hero-bar.tone-info{background:linear-gradient(90deg,#94a3b8,#64748b)}
 .perf-hero-body{padding:1.5rem}
 .perf-hero-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1.5rem}
@@ -1630,7 +2056,7 @@ ORDER BY last_call_et DESC;</pre></div></div></section>
 .hero-btn-pdf{border-color:#fca5a5;color:#b91c1c}.hero-btn-pdf:not(:disabled):hover{background:#fef2f2}
 .hero-btn-icon{width:2.25rem;padding:0;color:#6b7280}.hero-btn-icon:not(:disabled):hover{background:#f3f4f6}
 .perf-kpi-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
-.perf-kpi{border-radius:.5rem;border:1px solid #e2e8f0;background:linear-gradient(135deg,#f8fafc,#f1f5f9);padding:1rem 1rem 1rem;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.perf-kpi{border-radius:.5rem;border:1px solid #e2e8f0;background:linear-gradient(135deg,#f8fafc,#f1f5f9);padding:1rem 1rem 1rem;box-shadow:0 1px 2px rgba(15,23,42,.04);transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}.perf-kpi.perf-kpi:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
 .perf-kpi.tone-good{background:linear-gradient(135deg,#f0fdf4,#dcfce7);border-color:#bbf7d0}
 .perf-kpi.tone-warn{background:linear-gradient(135deg,#fefce8,#fef3c7);border-color:#fde68a}
 .perf-kpi.tone-orange{background:linear-gradient(135deg,#fff7ed,#ffedd5);border-color:#fed7aa}
@@ -1651,10 +2077,12 @@ ORDER BY last_call_et DESC;</pre></div></div></section>
 .perf-kpi-bar{height:.25rem;background:#e5e7eb;border-radius:999px;overflow:hidden;margin-top:.75rem}
 .perf-kpi-fill{height:100%;border-radius:999px;background:#94a3b8}.perf-kpi-fill.tone-good{background:#22c55e}.perf-kpi-fill.tone-warn{background:#eab308}.perf-kpi-fill.tone-orange{background:#f97316}.perf-kpi-fill.tone-crit{background:#ef4444}.perf-kpi-fill.tone-slate{background:#94a3b8}
 
-.perf-tabs{overflow:hidden}.tab-bar{display:flex;border-bottom:1px solid var(--perf-border);background:#f9fafb;overflow-x:auto}
+.perf-tabs{overflow:hidden;transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}.perf-tabs.perf-tabs:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}.tab-bar{display:flex;border-bottom:1px solid #e5e7eb;background:#f9fafb;overflow-x:auto}
 .tab-btn{position:relative;flex:1 1 0;justify-content:center;appearance:none;border:0;background:transparent;padding:1rem 1.5rem;font-size:.875rem;font-weight:500;color:#4b5563;cursor:pointer;display:inline-flex;align-items:center;gap:.5rem;white-space:nowrap}
 .tab-btn::after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;background:transparent}
-.tab-btn:hover{color:var(--perf-orange);background:#fff7ed}.tab-btn.active{color:var(--perf-orange);font-weight:600;background:#fff;box-shadow:0 -1px 2px rgba(15,23,42,.04)}.tab-btn.active::after{background:#f97316}
+.tab-btn:hover{color:#111827;background:#f3f4f6}.tab-btn.active{color:#ea580c;font-weight:600;background:#fff;box-shadow:0 1px 2px0 rgba(0,0,0,.1)}.tab-btn.active::after{background:#f97316}
+.tab-ico{font-size:1.1rem;color:#9ca3af}
+.tab-btn.active .tab-ico{color:#ea580c}
 .tab-content{padding:1.5rem}.tab-pane{animation:fadeIn .18s ease}@keyframes fadeIn{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
 
 .two-col{display:flex;flex-direction:column;gap:1.5rem}.mt16{margin-top:1.5rem}.mt12{margin-top:.75rem}
@@ -1693,7 +2121,7 @@ ORDER BY last_call_et DESC;</pre></div></div></section>
 .health-row.t-red .health-fill{background:#ef4444}
 .health-desc{margin:0;font-size:.75rem;color:#4b5563;line-height:1.45}
 .legend-row{justify-content:center}
-.legend-row,.wa-legend,.dist-legend,.ratio-legend,.wait-legend{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:.75rem;padding-top:.75rem;border-top:1px solid #e2e8f0;font-size:.75rem;color:#4b5563}
+.legend-row,.ratio-legend,.wait-legend{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:.75rem;padding-top:.75rem;border-top:1px solid #e2e8f0;font-size:.75rem;color:#4b5563}
 .lg{display:inline-block;width:8px;height:8px;border-radius:999px;margin-right:.35rem;vertical-align:middle}.lg.good{background:#22c55e}.lg.warn{background:#eab308}.lg.watch{background:#f97316}.lg.crit{background:#ef4444}.lg.blue{background:#3b82f6}.lg.gray{background:#d1d5db}.lg.purple{background:#a855f7}
 .head-ico{color:#ea580c;font-size:1.1rem}
 .head-desc{font-size:.75rem !important;color:#6b7280 !important;margin-top:.25rem !important}
@@ -1732,7 +2160,7 @@ ORDER BY last_call_et DESC;</pre></div></div></section>
 .m-badge.t-yellow{background:#fef9c3;color:#a16207;border-color:#fef08a}
 .m-badge.t-orange{background:#ffedd5;color:#c2410c;border-color:#fed7aa}
 .m-badge.t-red{background:#fee2e2;color:#b91c1c;border-color:#fecaca}
-.count-pill{display:inline-flex;align-items:center;padding:.15rem .5rem;border-radius:999px;background:#f3f4f6;color:#4b5563;font-size:.72rem;font-weight:700}.count-pill.orange{background:#fff7ed;color:#c2410c}.muted{color:#6b7280;font-size:.82rem;font-weight:500}
+.muted{color:#6b7280;font-size:.82rem;font-weight:500}
 .hd-pill{display:inline-flex;align-items:center;padding:.15rem .5rem;border-radius:999px;background:#fff;border:1px solid #e5e7eb;color:#374151;font-size:.72rem;font-weight:700;white-space:nowrap}
 .hd-pill.green{background:#f0fdf4;border-color:#bbf7d0;color:#166534}
 .hd-pill.blue{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}
@@ -1772,46 +2200,256 @@ ORDER BY last_call_et DESC;</pre></div></div></section>
 .reco-script-copy:hover{background:#ffedd5}
 .reco-script-pre{margin:0;padding:.625rem .75rem;max-height:16rem;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.6875rem;line-height:1.55;color:#1f2937;white-space:pre;text-align:left}
 /* Memory */
-.mem-top{display:flex;justify-content:space-between;align-items:center;font-size:.875rem;color:#4b5563;margin-bottom:.5rem}.mem-pct{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#ea580c;font-size:1rem}.mem-pct.good{color:#16a34a}
-.big-bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden}.big-bar div{height:100%;background:linear-gradient(90deg,#fb923c,#ea580c);border-radius:999px}.big-bar.good div{background:linear-gradient(90deg,#4ade80,#16a34a)}.big-bar.blue div{background:linear-gradient(90deg,#60a5fa,#2563eb)}
-.mem-scale{display:flex;justify-content:space-between;font-size:.75rem;color:var(--perf-muted);margin-top:.5rem}
+.mem-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:.5rem;font-size:.875rem;color:#4b5563}
+.mem-pct{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;font-size:1rem;color:#475569}
+.mem-pct.tone-good{color:#16a34a}.mem-pct.tone-warn{color:#a16207}.mem-pct.tone-orange{color:#c2410c}.mem-pct.tone-crit{color:#dc2626}.mem-pct.tone-info{color:#64748b}
+.mem-bar{height:12px;background:#e5e7eb;border-radius:999px;overflow:hidden}
+.mem-bar.pga{height:8px}
+.mem-bar div{height:100%;border-radius:999px;background:#94a3b8}
+.mem-bar div.tone-good{background:#22c55e}.mem-bar div.tone-warn{background:#eab308}.mem-bar div.tone-orange{background:#f97316}.mem-bar div.tone-crit{background:#ef4444}.mem-bar div.tone-slate{background:#94a3b8}.mem-bar div.tone-info{background:#94a3b8}
+.mem-scale{display:flex;justify-content:space-between;margin-top:.5rem;font-size:.75rem;color:#6b7280}
+.mem-caption{margin-top:.5rem;font-size:.75rem;color:#4b5563}
+.mem-kv{display:flex;flex-direction:column;gap:.5rem;margin-top:1rem;padding-top:1rem;border-top:1px solid #e5e7eb}
+.mem-kv-row{display:flex;justify-content:space-between;gap:1rem;font-size:.875rem}
+.mem-kv-row span{color:#374151}
+.mem-kv-row strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:500;color:#111827}
+.mem-kv-row strong.v-blue{color:#2563eb;font-weight:600}
+.mem-kv-row strong.v-red{color:#dc2626;font-weight:600}
+.mem-kv-row strong.v-gray{color:#4b5563}
+.mem-kv-row strong.v-green{color:#16a34a}
+.v-sub{margin-left:.25rem;font-size:.75rem;font-weight:400;color:#9ca3af}
+.mem-block{margin-top:1rem;padding-top:1rem;border-top:1px solid #e5e7eb}
+.mem-block-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.mem-block-title{margin:0 0 .75rem;font-size:.875rem;font-weight:500;color:#374151}
+.mem-block-head .mem-block-title{margin-bottom:0}
+.mem-info-btn{display:flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;appearance:none;border:0;background:transparent;color:#9ca3af;font-size:.875rem;cursor:pointer}
+.mem-info-btn:hover{color:#4b5563}
+.card-ico-blue{color:#2563eb}
+.sga-comp-list{display:flex;flex-direction:column;gap:.5rem;margin-top:.75rem}
+.sga-comp-row{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.sga-comp-left{display:flex;align-items:center;gap:.5rem;min-width:0}
+.sga-comp-dot{width:12px;height:12px;border-radius:999px;flex-shrink:0}
+.sga-comp-dot.d0{background:#3b82f6}.sga-comp-dot.d1{background:#60a5fa}.sga-comp-dot.d2{background:#93c5fd}.sga-comp-dot.d3{background:#bfdbfe}
+.sga-comp-name{font-size:.75rem;color:#111827}
+.sga-comp-badge{padding:.125rem .5rem;border:1px solid #e5e7eb;border-radius:.25rem;background:#fff;font-size:.6875rem;font-weight:600;color:#374151}
+.sga-comp-size{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.75rem;color:#111827}
+.big-bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden}.big-bar div{height:100%;border-radius:999px;background:#94a3b8}.big-bar.blue div{background:linear-gradient(90deg,#60a5fa,#2563eb)}
 .kv-grid{display:flex;flex-direction:column;gap:.5rem;margin-top:1rem;padding-top:1rem;border-top:1px solid #e2e8f0}.kv-grid.two,.kv-grid.three,.kv-grid.four{grid-template-columns:none}.kv{display:flex;justify-content:space-between;gap:1rem;padding:.5rem 0;border-bottom:1px solid #f1f5f9;background:transparent;border-radius:0}.kv span{font-size:.875rem;color:var(--perf-muted);line-height:1.35}.kv strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.875rem;color:var(--perf-text)}.kv.center{text-align:left}
 .sub-title{margin:1rem 0 .5rem;font-size:.875rem;color:#374151;font-weight:700}
 .comp-list{display:flex;flex-direction:column;gap:.5rem}.comp-row{display:flex;justify-content:space-between;gap:1rem;align-items:center;padding:.5rem .75rem;border:1px solid #e2e8f0;border-radius:.5rem}.comp-name{font-size:.875rem;font-weight:600;color:#374151}.comp-tag{font-size:.75rem;color:var(--perf-muted);margin-top:.15rem}.comp-size{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.875rem;font-weight:700;color:var(--perf-text)}
-.workarea{padding:.75rem;border:1px solid #e2e8f0;border-radius:.5rem;background:#f8fafc}.wa-pct{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.875rem;font-weight:700;color:#16a34a}.workarea p{margin:.25rem 0 .65rem;font-size:.75rem;color:var(--perf-muted)}.wa-bar{height:16px;background:#e2e8f0;border-radius:999px;overflow:hidden}.wa-opt{height:100%;background:#22c55e}
-.dist-bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden}.dist-used{height:100%;background:#3b82f6}
+.workarea{display:flex;flex-direction:column;gap:.75rem;margin-top:.75rem}
+.wa-bar{display:flex;height:16px;border-radius:999px;overflow:hidden;background:#f3f4f6}
+.wa-seg{height:100%}
+.wa-seg.good{background:#22c55e}.wa-seg.warn{background:#eab308}.wa-seg.crit{background:#ef4444}
+.wa-legend-dyn{display:flex;flex-wrap:wrap;gap:.75rem;font-size:.75rem;color:#6b7280}
+.wa-leg{display:inline-flex;align-items:center;gap:.35rem}
+.wa-leg b{font-weight:600}
+.wa-leg .t-good{color:#15803d}.wa-leg .t-warn{color:#a16207}.wa-leg .t-crit{color:#b91c1c}
+.wa-banner{display:flex;align-items:center;justify-content:center;gap:.5rem;padding:.5rem;border:1px solid;border-radius:.5rem;font-size:.75rem;font-weight:500;text-align:center}
+.wa-banner.good{background:#f0fdf4;border-color:#bbf7d0;color:#15803d}
+.wa-banner.warn{background:#fffbeb;border-color:#fde68a;color:#a16207}
+.wa-banner.crit{background:#fef2f2;border-color:#fecaca;color:#b91c1c}
+.dist-donut{display:flex;flex-direction:column;align-items:center;gap:.75rem;margin-top:.75rem}
+.dist-donut svg{width:150px;height:150px}
+.dist-labels{display:flex;flex-wrap:wrap;justify-content:center;gap:1rem;font-size:.875rem;font-weight:500;color:#374151}
+.dist-label{display:inline-flex;align-items:center;gap:.35rem}
+.head-ico-yellow{color:#ca8a04;font-size:1.1rem}
+.mem-idle-note{display:flex;gap:.5rem;align-items:flex-start;padding:.75rem;margin-bottom:.75rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:.5rem;font-size:.8125rem;color:#475569;line-height:1.5}
+.mem-idle-note i{color:#64748b;margin-top:.125rem;flex-shrink:0}
+.mem-idle-note p{margin:0}
+.mem-no-action{display:flex;gap:.75rem;align-items:flex-start;padding:.75rem;background:#eff6ff;border:1px solid #dbeafe;border-radius:.5rem}
+.mem-no-action>i{color:#2563eb;font-size:1rem;margin-top:.125rem;flex-shrink:0}
+.mem-no-action-body{min-width:0}
+.mem-no-action-title{margin:0 0 .25rem;font-size:.875rem;font-weight:600;color:#1e3a8a}
+.mem-no-action-desc{margin:0;font-size:.8125rem;line-height:1.5;color:#1e40af}
+.mem-no-action-foot{margin:.5rem 0 0;font-size:.75rem;color:#1d4ed8;line-height:1.45}
 
 /* CPU */
-.info-banner{display:flex;gap:.75rem;align-items:flex-start;padding:.75rem 1rem;border-radius:.5rem;margin-bottom:1rem;border:1px solid #e5e7eb;font-size:.875rem;line-height:1.5}.info-banner.warn{background:#fffbeb;border-color:#fde68a;color:#92400e}.info-banner.info{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}.info-banner i{margin-top:.1rem}.info-banner p{margin:.15rem 0 0;font-weight:500}
-.cpu-gauge{height:8rem;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid #cbd5e1;border-radius:.75rem;background:linear-gradient(180deg,#f8fafc,#e2e8f0);margin-bottom:1rem}.cpu-gauge-value{font-size:1.875rem;font-weight:700;color:#475569;line-height:1}.cpu-gauge-label{margin-top:.5rem;font-size:.75rem;color:var(--perf-muted)}
-.cpu-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;padding-top:1rem;border-top:1px solid #e2e8f0}.cm-top{display:flex;justify-content:space-between;font-size:.875rem;color:#374151;margin-bottom:.35rem}.cm-top strong{color:var(--perf-text)}.cm-bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden}.cm-bar div{height:100%;background:#3b82f6;border-radius:999px}.cm-bar.warn div{background:#f59e0b}
-.advanced-card{background:linear-gradient(180deg,#fff,#f8fafc)}
-.aas-card{padding:1rem;border:2px solid #cbd5e1;border-radius:.5rem;background:#f1f5f9}.aas-title{font-size:.875rem;font-weight:700;color:#374151;margin-bottom:.35rem}.aas-value{font-size:1.5rem;font-weight:700;color:#475569}.aas-value small{font-size:.75rem;color:var(--perf-muted);font-weight:600}.aas-scale{display:flex;justify-content:space-between;font-size:.75rem;color:var(--perf-muted);margin:.5rem 0 .3rem}.aas-bar{height:12px;background:#e2e8f0;border-radius:999px;overflow:hidden}.aas-fill{height:100%;background:#22c55e}
-.kv-grid.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem;margin-top:.75rem;padding:0;border:0}.kv-grid.stats .kv{display:block;text-align:center;padding:.5rem;background:rgba(255,255,255,.65);border:1px solid #e2e8f0;border-radius:.5rem}.kv-grid.stats .kv span{display:block;font-size:.75rem;margin-bottom:.25rem}.kv-grid.stats .kv strong{font-size:1rem}
-.dbtime-card{margin-top:.75rem;padding:.75rem;border:1px solid #e2e8f0;border-radius:.5rem;background:#f8fafc}.dbtime-head{display:flex;justify-content:space-between;font-size:.875rem;color:#334155;font-weight:700}.dbtime-card p{margin:.35rem 0 0;font-size:.75rem;color:var(--perf-muted);line-height:1.5}
-.interp-block{margin-top:.75rem;padding:.75rem;border-radius:.5rem;background:rgba(255,255,255,.65)}.interp-block h4{margin:0 0 .35rem;font-size:.875rem;color:#334155}.interp{margin:0;color:#475569;font-size:.875rem;line-height:1.55}
+.info-banner{display:flex;gap:.75rem;align-items:flex-start;padding:.75rem 1rem;border-radius:.5rem;margin-bottom:1rem;border:1px solid #e5e7eb;font-size:.875rem;line-height:1.5}.info-banner.warn{background:#fffbeb;border-color:#fde68a;color:#92400e}.info-banner.info{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}.info-banner.idle{background:#f8fafc;border-color:#cbd5e1;color:#334155}.info-banner.idle i{color:#475569}.info-banner.idle strong{color:#334155}.info-banner.idle p{color:#475569}.info-banner i{margin-top:.1rem}.info-banner p{margin:.15rem 0 0;font-weight:500}
+.card-ico-orange{color:#ea580c}
+.cpu-gauge2{position:relative;width:128px;height:128px;margin:.25rem auto .75rem}
+.cpu-gauge2 svg{display:block}
+.cpu-gauge2 circle.g-slate{stroke:#94a3b8}.cpu-gauge2 circle.g-good{stroke:#22c55e}.cpu-gauge2 circle.g-warn{stroke:#eab308}.cpu-gauge2 circle.g-orange{stroke:#f97316}.cpu-gauge2 circle.g-crit{stroke:#ef4444}
+.cpu-gauge-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.cpu-gauge-num{margin:0;font-size:1.875rem;font-weight:700;line-height:1;color:#475569}
+.cpu-gauge-num.t-good{color:#16a34a}.cpu-gauge-num.t-warn{color:#a16207}.cpu-gauge-num.t-orange{color:#c2410c}.cpu-gauge-num.t-crit{color:#dc2626}.cpu-gauge-num.t-slate{color:#475569}
+.cpu-gauge-cap{margin:.35rem 0 0;font-size:.75rem;color:#6b7280}
+.cpu-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;padding-top:1rem;border-top:1px solid #e5e7eb}
+.cpu-tile{padding:.75rem;border-radius:.5rem;text-align:center;background:linear-gradient(135deg,#f8fafc,#e2e8f0)}
+.cpu-tile.good{background:linear-gradient(135deg,#f0fdf4,#dcfce7)}
+.cpu-tile.warn{background:linear-gradient(135deg,#fefce8,#fef9c3)}
+.cpu-tile.orange{background:linear-gradient(135deg,#fff7ed,#ffedd5)}
+.cpu-tile.crit{background:linear-gradient(135deg,#fef2f2,#fee2e2)}
+.cpu-tile.slate{background:linear-gradient(135deg,#f8fafc,#e2e8f0)}
+.cpu-tile-val{margin:0;font-size:1.5rem;font-weight:700;color:#475569}
+.cpu-tile.good .cpu-tile-val{color:#16a34a}.cpu-tile.warn .cpu-tile-val{color:#a16207}.cpu-tile.orange .cpu-tile-val{color:#c2410c}.cpu-tile.crit .cpu-tile-val{color:#dc2626}
+.cpu-tile-label{margin:.25rem 0 0;font-size:.75rem;color:#6b7280}
+.cpu-kv{display:flex;flex-direction:column;gap:.5rem;margin-top:1rem;padding-top:1rem;border-top:1px solid #e5e7eb}
+.cpu-kv-row{display:flex;align-items:center;justify-content:space-between;gap:1rem;font-size:.875rem}
+.cpu-kv-row span{color:#374151}
+.cpu-kv-row strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:500;color:#111827}
+.pill-outline{display:inline-flex;align-items:center;padding:.125rem .5rem;border:1px solid #e5e7eb;border-radius:.375rem;background:#fff;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.75rem;font-weight:600;color:#374151}
+.aas-box{padding:1rem;border-width:2px;border-style:solid;border-radius:.5rem}
+.aas-box.t-slate{background:#f1f5f9;border-color:#cbd5e1}
+.aas-box.t-blue{background:#eff6ff;border-color:#93c5fd}
+.aas-box.t-green{background:#f0fdf4;border-color:#86efac}
+.aas-box.t-yellow{background:#fefce8;color:#a16207;border-color:#fde047}
+.aas-box.t-orange{background:#fff7ed;border-color:#fdba74}
+.aas-box.t-red{background:#fef2f2;border-color:#fca5a5}
+.aas-box-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.75rem}
+.aas-box-title{display:flex;align-items:center;gap:.5rem;font-size:.875rem;font-weight:600;color:#111827}
+.aas-box.t-yellow .aas-box-title{color:#854d0e}.aas-box.t-orange .aas-box-title{color:#9a3412}.aas-box.t-red .aas-box-title{color:#991b1b}.aas-box.t-blue .aas-box-title{color:#1e40af}.aas-box.t-green .aas-box-title{color:#166534}
+.aas-box-title>span:first-of-type{margin-left:0}
+.aas-box-title .pi-wave-pulse{color:#2563eb}
+.aas-info{display:flex;align-items:center;appearance:none;border:0;background:transparent;color:#9ca3af;font-size:.875rem;cursor:pointer}
+.aas-info:hover{color:#2563eb}
+.aas-badge{display:inline-flex;align-items:center;padding:.125rem .5rem;border-radius:.375rem;font-size:.75rem;font-weight:600;white-space:nowrap}
+.aas-badge.t-slate{background:#e2e8f0;color:#334155}
+.aas-badge.t-blue{background:#3b82f6;color:#fff}
+.aas-badge.t-green{background:#22c55e;color:#fff}
+.aas-badge.t-yellow{background:#eab308;color:#fff}
+.aas-badge.t-orange{background:#f97316;color:#fff}
+.aas-badge.t-red{background:#ef4444;color:#fff}
+.aas-scale-top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:.25rem;font-size:.75rem;color:#6b7280}
+.aas-scale-mid{font-weight:500;color:#374151}
+.aas-track{height:12px;background:#e5e7eb;border-radius:999px;overflow:hidden}
+.aas-track div{height:100%;border-radius:999px;background:#22c55e;transition:width .5s}
+.aas-track div.t-slate{background:#94a3b8}.aas-track div.t-blue{background:#60a5fa}.aas-track div.t-green{background:#22c55e}.aas-track div.t-yellow{background:#eab308}.aas-track div.t-orange{background:#f97316}.aas-track div.t-red{background:#ef4444}
+.aas-scale-bottom{display:flex;justify-content:space-between;margin-top:.25rem;font-size:.75rem}
+.aas-scale-bottom .eff{color:#16a34a}
+.aas-scale-bottom .sep{color:#eab308}
+.aas-scale-bottom .sat{color:#ef4444}
+.aas-scale-bottom.idle .eff,.aas-scale-bottom.idle .sat{color:#94a3b8}
+.aas-scale-bottom.idle .sep{color:#cbd5e1}
+.aas-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem;margin-top:.75rem;text-align:center}
+.aas-tile{padding:.5rem;border-radius:.375rem;background:rgba(255,255,255,.5)}
+.aas-tile .num{margin:0;font-size:1.5rem;font-weight:700;color:#475569}
+.aas-tile .num.t-green{color:#16a34a}.aas-tile .num.t-yellow{color:#a16207}.aas-tile .num.t-orange{color:#c2410c}.aas-tile .num.t-red{color:#dc2626}.aas-tile .num.t-slate{color:#475569}.aas-tile .num.t-blue{color:#1d4ed8}.aas-tile .num.t-gray{color:#374151}
+.aas-tile .lbl{margin:.15rem 0 0;font-size:.75rem;font-weight:500;color:#4b5563}
+.dbtime-row{margin-top:.75rem;padding:.75rem;border:1px solid #e2e8f0;border-radius:.5rem;background:#f8fafc}
+.dbtime-line{display:flex;align-items:center;justify-content:space-between;gap:.75rem}
+.dbtime-label{display:flex;align-items:center;gap:.5rem;font-size:.875rem;font-weight:500;color:#0f172a}
+.dbtime-label .pi-clock{color:#475569}
+.dbtime-val{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:1.125rem;font-weight:700;color:#334155}
+.dbtime-unit{font-size:.875rem;font-weight:400}
+.dbtime-desc{margin:.35rem 0 0;font-size:.75rem;color:#475569;line-height:1.5}
+.interp-box{display:flex;gap:.625rem;align-items:flex-start;margin-top:.75rem;padding:.75rem;background:#eff6ff;border:1px solid #bfdbfe;border-radius:.5rem}
+.interp-box>i{color:#2563eb;margin-top:.125rem}
+.interp-body{min-width:0}
+.interp-title{margin:0 0 .25rem;font-size:.875rem;font-weight:500;color:#1e3a8a}
+.interp-text{margin:0;font-size:.875rem;line-height:1.55;color:#475569}
+.interp-text.t-slate{color:#475569}.interp-text.t-blue{color:#1d4ed8}.interp-text.t-green{color:#15803d}.interp-text.t-yellow{color:#a16207}.interp-text.t-orange{color:#c2410c}.interp-text.t-red{color:#dc2626}
+.wait-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.75rem}
+.wait-head h4{display:flex;align-items:center;gap:.5rem;margin:0;font-size:.875rem;font-weight:500;color:#374151}
+.wait-head h4 .pi-clock{color:#f97316}
+.wait-sub{font-size:.75rem;color:#9ca3af}
+.sess-list{display:flex;flex-direction:column;gap:.5rem}
+.sess-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.5rem;background:#f9fafb;border-radius:.375rem;transition:background-color .15s}
+.sess-row:hover{background:#f3f4f6}
+.sess-left{display:flex;align-items:center;gap:.75rem;min-width:0}
+.sid-badge{display:inline-flex;align-items:center;padding:.125rem .5rem;border:1px solid #e5e7eb;border-radius:.375rem;background:#fff;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.75rem;color:#374151}
+.sess-id{min-width:0}
+.sess-name{margin:0;font-size:.875rem;font-weight:500;color:#111827}
+.sess-prog{margin:.1rem 0 0;font-size:.75rem;color:#6b7280;max-width:10rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess-right{text-align:right;flex-shrink:0}
+.sess-cpu{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.875rem;color:#4b5563}
+.sess-status{margin:.1rem 0 0;font-size:.6875rem;color:#9ca3af}
+.sess-status.active{color:#16a34a;font-weight:600}
+.cumul-pill{display:inline-flex;align-items:center;gap:.35rem;padding:.125rem .5rem;border:1px solid #e5e7eb;border-radius:.375rem;background:#f8fafc;font-size:.75rem;font-weight:600;color:#475569;cursor:help}
+.cumul-pill .pi-clock{font-size:.6875rem;color:#64748b}
+.sql-list{display:flex;flex-direction:column;gap:.5rem}
+.sql-row{padding:.5rem;border-radius:.375rem;border-left:2px solid;transition:background-color .15s}
+.sql-row.good{background:#f9fafb;border-left-color:#4ade80}
+.sql-row.warn{background:#fefce8;border-left-color:#facc15}
+.sql-row.orange{background:#fff7ed;border-left-color:#fb923c}
+.sql-row.crit{background:#fef2f2;border-left-color:#f87171}
+.sql-row.good:hover{background:#f3f4f6}
+.sql-row.warn:hover{background:#fef9c3}
+.sql-row.orange:hover{background:#ffedd5}
+.sql-row.crit:hover{background:#fee2e2}
+.sql-row-top{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.25rem}
+.sql-row-badges{display:flex;align-items:center;gap:.375rem;min-width:0}
+.plsql-badge{display:inline-flex;align-items:center;padding:.125rem .5rem;border:1px solid #e2e8f0;border-radius:.375rem;background:#f1f5f9;font-size:.6875rem;font-weight:400;color:#475569;cursor:help}
+.sql-row-nums{display:flex;align-items:baseline;gap:.5rem;white-space:nowrap;flex-shrink:0}
+.sql-total{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.875rem;color:#6b7280}
+.sql-perexec{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.875rem;font-weight:700}
+.sql-perexec.t-good{color:#16a34a}.sql-perexec.t-warn{color:#ca8a04}.sql-perexec.t-orange{color:#ea580c}.sql-perexec.t-crit{color:#dc2626}
+.sql-text{margin:0;font-size:.75rem;color:#4b5563;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sql-meta{display:flex;align-items:center;gap:.75rem;margin-top:.25rem;font-size:.75rem;color:#6b7280}
+.sql-legend{margin-top:.25rem;padding-top:.5rem;border-top:1px solid #f3f4f6}
+.sql-legend-row{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;font-size:.6875rem;color:#6b7280}
+.sql-legend-title{font-weight:500;color:#4b5563}
+.sql-leg{display:inline-flex;align-items:center;gap:.35rem}
+.sql-note{margin:.35rem 0 0;font-size:.6875rem;color:#9ca3af;font-style:italic;line-height:1.45}
 .wait-block{margin-top:1rem;padding-top:1rem;border-top:1px solid #e2e8f0}.wait-list{display:flex;flex-direction:column;gap:.5rem}.wait-row{display:grid;grid-template-columns:96px 1fr 48px;gap:.75rem;align-items:center;font-size:.75rem}.wait-label{color:#374151;font-weight:500}.wait-bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden}.wait-bar div{height:100%;border-radius:999px}.wait-val{text-align:right;color:var(--perf-muted);font-weight:600}
 
 /* IO */
-.status-pill{font-size:.75rem;font-weight:700;padding:.125rem .5rem;border-radius:999px}.status-pill.info{background:#fff7ed;color:#c2410c}
-.cache-hit{display:flex;justify-content:space-between;align-items:center;font-size:.875rem;color:#4b5563;margin-bottom:.5rem}.cache-hit strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:1.125rem;color:#2563eb}
-.cache-desc{margin:.5rem 0 0;font-size:.75rem;color:var(--perf-muted)}
-.ok-note{margin-top:.75rem;padding:.75rem;border-radius:.5rem;background:#f0fdf4;color:#166534;font-size:.75rem;display:flex;gap:.5rem;align-items:flex-start;line-height:1.45}
-.io-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;padding-top:1rem;border-top:1px solid #e2e8f0}.io-stat{text-align:center;padding:.75rem;background:#e2e8f0;border:1px solid #cbd5e1;border-radius:.5rem}.io-val{font-size:1.5rem;font-weight:700;color:#475569;line-height:1}.io-val.blue{color:#2563eb}.io-val.purple{color:#7c3aed}.io-val.green{color:#16a34a}.io-lbl{margin-top:.35rem;font-size:.75rem;color:var(--perf-muted)}
-.ratio-bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden;display:flex}.r-read{background:#3b82f6}.r-write{background:#a855f7}
-.seg-list{display:flex;flex-direction:column;gap:.5rem}.seg-row{display:flex;justify-content:space-between;gap:1rem;padding:.75rem;border:1px solid #e2e8f0;border-radius:.5rem;background:#f8fafc}.seg-name{font-weight:700;color:#1f2937;font-size:.875rem}.seg-meta{font-size:.75rem;color:var(--perf-muted);margin-top:.2rem}.seg-stats{text-align:right}.seg-total{font-size:1.125rem;font-weight:700;color:var(--perf-text)}.seg-total small{font-size:.75rem;color:var(--perf-muted);font-weight:600}.seg-sub{font-size:.75rem;color:var(--perf-muted);margin-top:.2rem}
+.cache-badge{display:inline-flex;align-items:center;padding:.125rem .5rem;border:1px solid;border-radius:.375rem;font-size:.75rem;font-weight:600;white-space:nowrap}
+.cache-badge.t-slate{background:#f8fafc;border-color:#e2e8f0;color:#475569}
+.cache-badge.t-green{background:#f0fdf4;border-color:#bbf7d0;color:#15803d}
+.cache-badge.t-green-bright{background:#f0fdf4;border-color:#bbf7d0;color:#16a34a}
+.cache-badge.t-yellow{background:#fefce8;border-color:#fef08a;color:#a16207}
+.cache-badge.t-orange{background:#fff7ed;border-color:#fed7aa;color:#c2410c}
+.cache-badge.t-red{background:#fef2f2;border-color:#fecaca;color:#b91c1c}
+.cache-hit-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem}
+.cache-hit-label{display:inline-flex;align-items:center;gap:.35rem;font-size:.875rem;font-weight:500;color:#374151;cursor:help}
+.cache-info{color:#60a5fa;font-size:.8125rem}
+.cache-hit-val{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;font-size:1.125rem;color:#475569}
+.cache-bar{height:12px;background:#e5e7eb;border-radius:999px;overflow:hidden}
+.cache-bar div{height:100%;border-radius:999px;transition:background-color .2s}
+.cache-desc{margin:0;font-size:.75rem;color:#6b7280}
+.cache-kv{display:flex;flex-direction:column;gap:.5rem;margin-top:.5rem;padding-top:.75rem;border-top:1px solid #e5e7eb}
+.cache-kv-row{display:flex;align-items:center;justify-content:space-between;gap:1rem;font-size:.875rem}
+.cache-kv-row>span{color:#6b7280}
+.cache-kv-row>strong{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:500;color:#111827}
+.cache-kv-label{display:inline-flex;align-items:center;gap:.35rem}
+.cache-kv-row.accent>span,.cache-kv-row.accent>strong{color:#ea580c;font-weight:600}
+.cache-kv-row.accent.green>span,.cache-kv-row.accent.green>strong{color:#16a34a}
+.cache-kv-row.accent.yellow>span,.cache-kv-row.accent.yellow>strong{color:#ca8a04}
+.cache-kv-row.accent.orange>span,.cache-kv-row.accent.orange>strong{color:#ea580c}
+.cache-kv-row.accent.red>span,.cache-kv-row.accent.red>strong{color:#dc2626}
+.cum-note{display:flex;align-items:center;gap:.35rem;margin:.25rem 0 0;font-size:.75rem;color:#9ca3af;font-style:italic}
+.cache-interp{display:flex;gap:.5rem;align-items:flex-start;margin-top:.75rem;padding-top:.75rem;border-top:1px solid #e5e7eb;font-size:.875rem}
+.cache-interp>i{margin-top:.125rem;flex-shrink:0}
+.cache-interp-body{min-width:0}
+.cache-interp-text{color:#374151;line-height:1.5}
+.cache-interp-note{margin:.35rem 0 0;font-size:.75rem;color:#6b7280;line-height:1.45}
+.cache-interp-note.blue{color:#2563eb}
+.io-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
+.io-tile{padding:1rem;border-radius:.5rem;text-align:center;border:1px solid}
+.io-tile.blue{background:linear-gradient(135deg,#eff6ff,#dbeafe);border-color:#bfdbfe}
+.io-tile.green{background:linear-gradient(135deg,#f0fdf4,#dcfce7);border-color:#bbf7d0}
+.io-tile.slate{background:linear-gradient(135deg,#f8fafc,#f1f5f9);border-color:#e2e8f0}
+.io-tile>i{display:block;font-size:1.5rem;margin-bottom:.5rem}
+.io-tile.blue>i{color:#2563eb}.io-tile.green>i{color:#16a34a}.io-tile.slate>i{color:#475569}
+.io-tile .v{margin:0;font-size:1.25rem;font-weight:700}
+.io-tile.blue .v{color:#2563eb}.io-tile.green .v{color:#16a34a}.io-tile.slate .v{color:#475569}
+.io-tile .l{margin:.25rem 0 0;font-size:.75rem;color:#4b5563}
+.ratio-box{margin-top:1rem;padding:1rem;background:#fff;border:1px solid #e5e7eb;border-radius:.5rem}
+.ratio-title{display:flex;align-items:center;gap:.5rem;margin:0 0 .5rem;font-size:.875rem;font-weight:500;color:#111827}
+.ratio-title .pi-chart-bar{color:#475569}
+.ratio-track{display:flex;height:12px;border-radius:999px;overflow:hidden;background:#f3f4f6}
+.ratio-track .r-read{background:#3b82f6}
+.ratio-track .r-write{background:#22c55e}
+.ratio-legend2{display:flex;justify-content:space-between;margin-top:.5rem;font-size:.75rem}
+.rl-read{color:#2563eb}.rl-write{color:#16a34a}
+.seg-list2{display:flex;flex-direction:column;gap:.75rem}
+.seg-card{padding:.75rem;border:1px solid #e5e7eb;border-radius:.5rem;transition:box-shadow .15s}
+.seg-card:hover{box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.seg-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.5rem}
+.seg-card-id{min-width:0}
+.seg-card-name{margin:0;font-size:.875rem;font-weight:500;color:#111827;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seg-card-meta{margin:.15rem 0 0;font-size:.75rem;color:#6b7280}
+.seg-pill{display:inline-flex;align-items:center;padding:.125rem .5rem;border:1px solid #e5e7eb;border-radius:.375rem;background:#fff;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.75rem;font-weight:600;color:#374151;white-space:nowrap;flex-shrink:0}
+.seg-track{display:flex;height:6px;border-radius:999px;overflow:hidden;background:#f3f4f6;margin-bottom:.5rem}
+.seg-track .sr{background:#60a5fa}
+.seg-track .sw{background:#4ade80}
+.seg-legend{display:flex;gap:1rem;font-size:.75rem;color:#4b5563}
+.seg-legend span{display:inline-flex;align-items:center;gap:.35rem}
+.seg-dot{width:8px;height:8px;border-radius:2px;flex-shrink:0}
+.seg-dot.rd{background:#60a5fa}.seg-dot.wr{background:#4ade80}
 /* Help/Guide */
-.guide-head{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start;padding:1rem;border:1px solid #bfdbfe;border-radius:.5rem;background:#eff6ff;margin-bottom:1rem}.guide-head h3{margin:0;font-size:1.125rem;color:#1e3a8a}.guide-head p{margin:.3rem 0 0;color:#1e40af;font-size:.875rem}
-.guide-toc{background:#f8fafc;border:1px solid #e2e8f0;border-radius:.5rem;padding:1rem;margin-bottom:1rem}.toc-title{font-size:.875rem;font-weight:700;color:#475569;margin-bottom:.75rem}.toc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
-.toc-item{display:flex;align-items:center;gap:.5rem;padding:.55rem .65rem;border-radius:.375rem;color:#334155;text-decoration:none;font-size:.8125rem;background:#fff;border:1px solid #e2e8f0}.toc-item:hover{border-color:#fdba74;color:#ea580c;background:#fff7ed}.toc-item span{width:22px;height:22px;border-radius:999px;background:#fff7ed;color:#ea580c;font-size:.72rem;font-weight:800;display:grid;place-items:center;flex-shrink:0}
-.guide-sections{display:flex;flex-direction:column;gap:1rem}.gsec{border:1px solid #e2e8f0;border-radius:.5rem;overflow:hidden}.gsec-head{display:flex;align-items:center;gap:.65rem;padding:.75rem 1rem;background:#f8fafc;border-bottom:1px solid #e2e8f0}.gnum{width:28px;height:28px;border-radius:999px;background:#ea580c;color:#fff;font-size:.8rem;font-weight:800;display:grid;place-items:center;flex-shrink:0}.gsec-head h4{margin:0;font-size:.9375rem;color:#1f2937;flex:1}.glevel{font-size:.6875rem;font-weight:700;padding:.2rem .55rem;border-radius:999px}.glevel.beg{background:#dcfce7;color:#166534}.glevel.int{background:#dbeafe;color:#1e40af}.glevel.exp{background:#ffedd5;color:#9a3412}
-.gbody{padding:1rem}.gbody p{margin:0 0 .85rem;color:#4b5563;line-height:1.65;font-size:.88rem}.gbody p:last-child{margin-bottom:0}
-.glossary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}.gterm{padding:.75rem;border:1px solid #e5e7eb;border-radius:.5rem;background:#f9fafb}.gterm dt{font-weight:700;color:#1f2937;font-size:.84rem;margin-bottom:.2rem}.gterm dd{margin:0;color:#6b7280;font-size:.8rem;line-height:1.5}
-.gcard{padding:.85rem 1rem;border:1px solid #e5e7eb;border-radius:.55rem;background:#f9fafb;margin-top:.75rem}.gcard.warn{background:#fff7ed;border-color:#fed7aa}.gcard h5{margin:0 0 .3rem;font-size:.88rem;color:#1f2937}.gcard p,.gcard li{font-size:.83rem;color:#4b5563;line-height:1.55}.gcard ul{margin:.4rem 0 0;padding-left:1.1rem}
-.arch{margin:0 0 .85rem;padding:1rem;background:#111827;color:#e5e7eb;border-radius:.55rem;font-size:.72rem;line-height:1.45;overflow:auto}
-.gsteps{margin:0;padding-left:1.25rem;display:flex;flex-direction:column;gap:.65rem}.gsteps li{color:#374151;font-size:.85rem;line-height:1.5}.gsteps strong{display:block;color:#1f2937}.gsteps span{color:#6b7280;font-size:.82rem}
-.sql-block{margin-bottom:.85rem;border:1px solid #e2e8f0;border-radius:.5rem;overflow:hidden}.sql-block:last-child{margin-bottom:0}.sql-title{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.5rem .75rem;background:#f1f5f9;font-size:.8125rem;font-weight:700;color:#374151;border-bottom:1px solid #e2e8f0}.sql-copy{appearance:none;border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:.25rem;width:24px;height:24px;display:grid;place-items:center;font-size:.75rem;cursor:pointer;flex-shrink:0}.sql-copy:hover{border-color:#fdba74;color:#ea580c;background:#fff7ed}.sql-copy.copied{color:#16a34a;border-color:#86efac;background:#f0fdf4}.sql-copy.copy-error{color:#dc2626;border-color:#fca5a5;background:#fef2f2}.sql-block pre{margin:0;padding:.75rem;background:#0f172a;color:#e2e8f0;font-size:.75rem;line-height:1.55;overflow:auto}
-.gcheck{margin:0;padding-left:1.2rem;color:#4b5563;font-size:.86rem;line-height:1.7}
+
 
 /* Score modal (reuse same styles as Overview) */
 :deep(.score-dialog .p-dialog-content){padding:0;border-radius:.75rem;overflow:hidden;background:#fff}
@@ -1850,8 +2488,8 @@ ORDER BY last_call_et DESC;</pre></div></div></section>
 .action-tier.excellent{background:#f0fdf4;border-color:#bbf7d0;color:#166534}.action-tier.excellent p,.action-tier.excellent li{color:#15803d}.action-tier.good{background:#fefce8;border-color:#fde68a;color:#854d0e}.action-tier.good p,.action-tier.good li{color:#a16207}.action-tier.warn{background:#fff7ed;border-color:#fed7aa;color:#9a3412}.action-tier.warn p,.action-tier.warn li{color:#c2410c}.action-tier.crit{background:#fef2f2;border-color:#fecaca;color:#991b1b}.action-tier.crit p,.action-tier.crit li{color:#b91c1c}
 .score-modal-foot{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:1rem 1.5rem;border-top:1px solid #e5e7eb;background:#f9fafb;flex-shrink:0}.score-foot-left{display:flex;align-items:center;gap:.75rem;min-width:0;flex-wrap:wrap}.source-pill{font-size:.75rem;font-weight:500;color:#15803d;background:#dcfce7;border:1px solid #bbf7d0;padding:.25rem .625rem;border-radius:999px;white-space:nowrap}.source-note{font-size:.625rem;color:#6b7280}.score-close-btn{appearance:none;border:0;background:#ea580c;color:#fff;font-weight:500;font-size:.875rem;padding:.5rem 1rem;border-radius:.375rem;cursor:pointer;flex-shrink:0}.score-close-btn:hover{background:#c2410c}
 
-@media (max-width:1024px){.detail-layout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.detail-sidebar{position:static;height:auto;max-height:70vh}.detail-main{height:auto;min-height:0;overflow-y:auto}.db-header-top{grid-template-columns:1fr;justify-items:start}.db-top-center,.db-top-right{justify-content:flex-start}.update-block{align-items:flex-start}.toc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.glossary{grid-template-columns:1fr}}
-@media (max-width:768px){.detail-content{padding:1rem}.db-header-top,.db-header-bottom{padding-left:1rem;padding-right:1rem}.db-top-right{flex-wrap:wrap}.perf-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cpu-metrics,.io-stats,.kv-grid.stats{grid-template-columns:1fr}.wait-row{grid-template-columns:88px 1fr 44px}.seg-row{flex-direction:column}.seg-stats{text-align:left}.score-hover-card{left:auto;right:0;margin-left:0;width:min(320px,calc(100vw - 2rem))}.score-hover-card::before{left:auto;right:2rem}.perf-hero-head{flex-direction:column}.perf-hero-actions{justify-content:flex-start}.perf-hero-score{text-align:left}.perf-hero-score-label{justify-content:flex-start}.perf-hero-score-btn{text-align:left}.perf-score-hover-card{right:0;left:auto}}
+@media (max-width:1024px){.detail-layout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.detail-sidebar{position:static;height:auto;max-height:70vh}.detail-main{height:auto;min-height:0;overflow-y:auto}.db-header-top{grid-template-columns:1fr;justify-items:start}.db-top-center,.db-top-right{justify-content:flex-start}}
+@media (max-width:768px){.detail-content{padding:1rem}.db-header-top,.db-header-bottom{padding-left:1rem;padding-right:1rem}.db-top-right{flex-wrap:wrap}.perf-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cpu-tiles,.io-tiles,.aas-tiles{grid-template-columns:1fr}.wait-row{grid-template-columns:88px 1fr 44px}.score-hover-card{left:auto;right:0;margin-left:0;width:min(320px,calc(100vw - 2rem))}.score-hover-card::before{left:auto;right:2rem}.perf-hero-head{flex-direction:column}.perf-hero-actions{justify-content:flex-start}.perf-hero-score{text-align:left}.perf-hero-score-label{justify-content:flex-start}.perf-hero-score-btn{text-align:left}.perf-score-hover-card{right:0;left:auto}}
 @media (max-width:640px){.score-modal-head{padding:.75rem 1rem}.score-modal-head h2{font-size:1rem}.score-modal-badge-strip,.score-tabs,.score-modal-body,.score-modal-foot{padding-left:.75rem;padding-right:.75rem}.source-note{display:none}.scale-row{flex-direction:column;gap:.5rem}.d-top{flex-wrap:wrap}.perf-kpi-grid,.toc-grid{grid-template-columns:1fr}.db-name{font-size:1.25rem}.tab-btn{padding:.75rem .5rem;font-size:.8125rem}.hero-btn-text{display:none}}
 @media (prefers-reduced-motion:reduce){.detail-main,.domain-nav,.tab-pane,.score-pane,.score-tab,.score-block-btn,.refresh-btn{scroll-behavior:auto;transition:none;animation:none}}
 </style>

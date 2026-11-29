@@ -38,10 +38,12 @@ class StorageCollector(OracleCollector):
             """, max_rows=50)
             control = fetch_all(conn, "SELECT name, block_size, file_size_blks FROM v$controlfile", max_rows=20)
             arch = fetch_one(conn, "SELECT log_mode FROM v$database") or {}
+            spfile_row = fetch_one(conn, "SELECT value AS spfile FROM v$parameter WHERE name = 'spfile'") or {}
             return CollectorResult(domain="storage", status="success", collected_at=collected_at,
                                    duration_ms=int((time.perf_counter()-started)*1000),
                                    summary="Fichiers/stockage collectés.",
-                                   payload={"database": arch, "datafiles": datafiles, "redo_logs": redo, "controlfiles": control})
+                                   payload={"database": arch, "datafiles": datafiles, "redo_logs": redo,
+                                            "controlfiles": control, "spfile": spfile_row.get("spfile") or None})
         except Exception as exc:
             code, msg = safe_error(exc)
             return CollectorResult(domain="storage", status="failed", collected_at=collected_at,

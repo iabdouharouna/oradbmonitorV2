@@ -10,6 +10,7 @@ and no mutation of caller-owned data. Missing required data is reported as
 from __future__ import annotations
 
 from collections.abc import Callable
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, TypedDict
 
@@ -133,30 +134,77 @@ def _available(
     )
 
 
+def _capacity_ts_class(ts: dict[str, Any]) -> str:
+    """Deynao's zJ tablespace classifier (critical/monitoring/attention/normal)."""
+    name = str(ts.get("name") or "").upper()
+    if name.startswith("TEMP"):
+        return "normal"
+    pct = _num(ts.get("used_pct"))
+    autoextend = _is_true(ts.get("autoextensible"))
+    remaining = ts.get("space_remaining_mb")
+    has_remaining = isinstance(remaining, (int, float)) and not isinstance(remaining, bool)
+    can_grow_value = ts.get("can_grow")
+    has_can_grow = isinstance(can_grow_value, bool)
+    remaining_gb = (float(remaining) / 1024) if has_remaining else 0.0
+    can_grow = can_grow_value is True
+    low_margin = has_remaining and remaining_gb < 2 and pct > 85
+
+    if (
+        low_margin
+        or (pct > 85 and not autoextend)
+        or (pct > 85 and has_can_grow and not can_grow)
+        or (
+            pct > 95
+            and (
+                not autoextend
+                or (has_can_grow and not can_grow)
+                or (has_remaining and remaining_gb < 2)
+            )
+        )
+    ):
+        return "critical"
+    if (
+        (pct > 90 and autoextend and has_can_grow and can_grow and has_remaining and remaining_gb >= 2)
+        or (name in ("SYSTEM", "SYSAUX") and pct > 85)
+        or (pct > 90 and (not has_remaining or not has_can_grow))
+    ):
+        return "monitoring"
+    if pct > 80 and pct <= 90:
+        return "attention"
+    return "normal"
+
+
 def score_capacity(payload: dict[str, Any]) -> DomainScore:
-    """Penalise non-autoextensible near-full and autoextensible critical tablespaces."""
+    """Deynao's capacity score: 100 - Σ(size_gb × base × type) per zJ class."""
     tablespaces = payload.get("tablespaces")
     if not isinstance(tablespaces, list):
         return _unavailable()
 
+    bases = {"critical": 0.8, "monitoring": 0.27, "attention": 0.1, "normal": 0.0}
     penalty = 0.0
     details: list[Any] = []
     for ts in tablespaces:
         if not isinstance(ts, dict):
             continue
-        used_pct = _num(ts.get("used_pct"))
-        autoextensible = _is_true(ts.get("autoextensible"))
-        ts_penalty = 0.0
-        if used_pct > 85 and not autoextensible:
-            ts_penalty = min(30.0, (used_pct - 85) * 2)
-        if used_pct > 95 and autoextensible:
-            ts_penalty = 0.3
+        name = str(ts.get("name") or "")
+        if name.upper().startswith("TEMP"):
+            continue  # TEMP never penalized (Deynao skips TEMPORARY)
+        cls = _capacity_ts_class(ts)
+        size_gb = (_num(ts.get("size_mb")) or 0.0) / 1024
+        if name in ("SYSTEM", "SYSAUX"):
+            type_factor = 3.0
+        elif name.upper().startswith("UNDO"):
+            type_factor = 1.5
+        else:
+            type_factor = 1.0
+        ts_penalty = size_gb * bases[cls] * type_factor
         penalty += ts_penalty
         details.append({
-            "name": ts.get("name"),
-            "used_pct": used_pct,
-            "autoextensible": autoextensible,
-            "penalty": ts_penalty,
+            "name": name,
+            "used_pct": _num(ts.get("used_pct")),
+            "size_gb": round(size_gb, 2),
+            "class": cls,
+            "penalty": round(ts_penalty, 2),
         })
     return _available(_score(100.0 - penalty), details)
 
@@ -192,163 +240,625 @@ def _is_stale(last_success: object, *, now: datetime | None = None) -> bool:
 
 
 def score_backups(payload: dict[str, Any], *, now: datetime | None = None) -> DomainScore:
-    """Score RMAN coverage; a missing strategy is capped as critical attention."""
-    if "jobs" not in payload and "last_success" not in payload:
+    """Score sauvegardes avec le barème Deynao (maquette11 view13).
+
+    Score = RTO (30) + ARCHIVELOG (10) + RPO (20) + FRA Config (10)
+          + AUTOBACKUP (10) + FRA Espace (20).
+    """
+    if "log_mode" not in payload:
         return _unavailable()
 
-    jobs = payload.get("jobs")
-    jobs = jobs if isinstance(jobs, list) else []
-    last_success = payload.get("last_success")
-    failed = sum(
-        1
-        for job in jobs
-        if isinstance(job, dict)
-        and str(job.get("status", "")).upper() in {"FAILED", "ERROR"}
+    def _status(score: int, max_score: int) -> str:
+        if score >= max_score:
+            return "excellent"
+        ratio = score / max_score if max_score else 0.0
+        if ratio >= 0.6:
+            return "good"
+        if ratio >= 0.3:
+            return "warning"
+        return "critical"
+
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+
+    def _age_days(value: object) -> float | None:
+        if not isinstance(value, str) or not value.strip():
+            return None
+        candidate = value.strip().replace("Z", "+00:00").replace(" ", "T", 1)
+        try:
+            parsed = datetime.fromisoformat(candidate)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return (reference - parsed).total_seconds() / 86400.0
+
+    def _age_hours(value: object) -> float | None:
+        days = _age_days(value)
+        return None if days is None else days * 24.0
+
+    # --- RTO (30) : dernière sauvegarde complète ---------------------------
+    rto_days = _age_days(payload.get("last_complete"))
+    rto_pts = (
+        0 if rto_days is None else
+        30 if rto_days <= 1.0 else 22 if rto_days <= 3.0 else
+        11 if rto_days <= 4.5 else 4
     )
 
-    if not jobs and not last_success:
-        score = 36
-    elif _is_stale(last_success, now=now):
-        score = 60
-    else:
-        score = 100 - failed * 10
+    # --- ARCHIVELOG (10) ---------------------------------------------------
+    archivelog_on = str(payload.get("log_mode") or "").upper() == "ARCHIVELOG"
+    arch_pts = 10 if archivelog_on else 0
 
+    # --- RPO (20) : âge dernière archive ----------------------------------
+    if not archivelog_on:
+        rpo_pts = 20  # NOARCHIVELOG : composante neutralisée (20/20)
+    else:
+        rpo_hours = _age_hours(payload.get("last_archive"))
+        rpo_pts = (
+            0 if rpo_hours is None else
+            20 if rpo_hours < 24 else 15 if rpo_hours <= 72 else
+            10 if rpo_hours <= 168 else 0
+        )
+
+    # --- FRA Config (10) ---------------------------------------------------
+    fra = payload.get("fra") if isinstance(payload.get("fra"), dict) else {}
+    has_dest = bool(payload.get("has_dest"))
+    if fra.get("name"):
+        fra_cfg_pts = 10
+    elif has_dest:
+        fra_cfg_pts = 10
+    else:
+        fra_cfg_pts = 0
+
+    # --- AUTOBACKUP (10) ---------------------------------------------------
+    autobackup_pts = 10 if payload.get("autobackup_on") else 0
+
+    # --- FRA Espace (20) ---------------------------------------------------
+    fra_limit = _num(fra.get("limit_mb"))
+    if fra.get("name") and fra_limit > 0:
+        fra_pct = _num(fra.get("used_pct"))
+        fra_space_pts = (
+            20 if fra_pct < 70 else 17 if fra_pct <= 80 else
+            10 if fra_pct <= 90 else 3
+        )
+    else:
+        fra_space_pts = 13  # Non configurée → neutre
+
+    score = rto_pts + arch_pts + rpo_pts + fra_cfg_pts + autobackup_pts + fra_space_pts
     capped = score < 40
+
+    def _comp(pts: int, mx: int) -> dict[str, Any]:
+        return {"score": pts, "max_score": mx, "status": _status(pts, mx), "measured": True}
+
+    details: dict[str, Any] = {
+        "rto": _comp(rto_pts, 30),
+        "archivelog": _comp(arch_pts, 10),
+        "rpo": _comp(rpo_pts, 20),
+        "fra_config": _comp(fra_cfg_pts, 10),
+        "autobackup": _comp(autobackup_pts, 10),
+        "fra_espace": _comp(fra_space_pts, 20),
+        "last_complete_days": round(rto_days, 2) if rto_days is not None else None,
+        "log_mode": payload.get("log_mode"),
+    }
     return _available(
         _score(score),
-        {
-            "job_count": len(jobs),
-            "failed_job_count": failed,
-            "has_last_success": bool(last_success),
-        },
+        details,
         verdict_capped_attention=capped,
         verdict_cap_reason="rpo_archivelog_critical" if capped else None,
     )
 
 
 def score_security(payload: dict[str, Any]) -> DomainScore:
-    """Penalise exposed password accounts, open accounts and excess system grants."""
+    """Score sécurité avec le barème Deynao (maquette13 view13).
+
+    Score = Comptes (30) + Audit (25) + MDP (25) + Pouvoir (20).
+    """
     users = payload.get("users")
     if not isinstance(users, list):
         return _unavailable()
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
 
-    open_accounts = sum(
-        1
-        for user in users
-        if isinstance(user, dict)
-        and str(user.get("account_status", "")).upper() == "OPEN"
-    )
-    open_password_accounts = sum(
-        1
-        for user in users
-        if isinstance(user, dict)
-        and str(user.get("account_status", "")).upper() == "OPEN"
-        and str(user.get("authentication_type", "")).upper() == "PASSWORD"
-    )
-    summary = payload.get("summary")
-    summary = summary if isinstance(summary, dict) else {}
-    granted_sys_privs = _num(summary.get("granted_sys_privs"))
+    def _comp(pts: int, mx: int) -> dict[str, Any]:
+        pts = max(0, min(mx, pts))
+        status = "excellent" if pts >= mx else "good" if pts >= mx * 0.6 else "warning" if pts >= mx * 0.3 else "critical"
+        return {"score": pts, "max_score": mx, "status": status, "measured": True}
 
-    penalty = (
-        min(20.0, max(0.0, open_password_accounts - 2) * 2)
-        + min(10.0, max(0.0, open_accounts - 5))
-        + min(13.0, granted_sys_privs // 75)
-    )
-    return _available(_score(100.0 - penalty), {
-        "open_accounts": open_accounts,
-        "open_password_accounts": open_password_accounts,
-        "granted_sys_privs": int(granted_sys_privs),
-        "penalty": penalty,
-    })
+    # --- Hygiène des comptes (30) : defpwd −15/ch., inactifs >30% →−5, >50% →−10
+    open_count = sum(1 for u in users if isinstance(u, dict)
+                     and str(u.get("account_status", "")).upper() == "OPEN")
+    defpwd = int(_num(summary.get("defpwd_count")))
+    inactive = int(_num(summary.get("inactive_open_count")))
+    accounts_pts = 30 - defpwd * 15
+    if open_count > 0:
+        ratio = inactive / open_count * 100.0
+        if ratio > 50:
+            accounts_pts -= 10
+        elif ratio > 30:
+            accounts_pts -= 5
+    accounts_pts = max(0, accounts_pts)
+
+    # --- Audit (25) : complet→25, partiel→15, aucun→0 ; SYS non audité →−5
+    audit_trail = str(summary.get("audit_trail") or "").upper()
+    if audit_trail in {"UNIFIED", "DB_EXTENDED", "OS_EXTENDED", "TRUE"}:
+        audit_pts = 25
+    elif audit_trail in {"DB", "OS", "DB_EXTENDED_FALLBACK"}:
+        audit_pts = 15
+    elif audit_trail in {"DB_EXTENDED"}:
+        audit_pts = 25
+    else:
+        audit_pts = 0
+    if audit_pts and not _is_true(summary.get("audit_sysops")):
+        audit_pts -= 5
+    audit_pts = max(0, audit_pts)
+
+    # --- Politique MDP (25) : verify NULL →−10, LIFE UNLIMITED →−8, FAILED UNL →−7
+    mdp_pts = 25
+    if not str(summary.get("verify_function") or "").strip():
+        mdp_pts -= 10
+    if str(summary.get("password_life_time") or "").upper() == "UNLIMITED":
+        mdp_pts -= 8
+    if str(summary.get("failed_login_attempts") or "").upper() == "UNLIMITED":
+        mdp_pts -= 7
+    mdp_pts = max(0, mdp_pts)
+
+    # --- Pouvoir élevé (20) : ≤2→20,3-5→15,6-10→10,11-20→5,>20→0 ; PUBLIC →−5
+    elevated = int(_num(summary.get("elevated_count")))
+    if elevated <= 2:
+        power_pts = 20
+    elif elevated <= 5:
+        power_pts = 15
+    elif elevated <= 10:
+        power_pts = 10
+    elif elevated <= 20:
+        power_pts = 5
+    else:
+        power_pts = 0
+    if int(_num(summary.get("public_dangerous_grants"))) > 0:
+        power_pts = max(0, power_pts - 5)
+
+    score = accounts_pts + audit_pts + mdp_pts + power_pts
+    details: dict[str, Any] = {
+        "comptes": _comp(accounts_pts, 30),
+        "audit": _comp(audit_pts, 25),
+        "mdp": _comp(mdp_pts, 25),
+        "pouvoir": _comp(power_pts, 20),
+        "defpwd_count": defpwd,
+        "inactive_open_count": inactive,
+        "open_count": open_count,
+        "elevated_count": elevated,
+    }
+    return _available(_score(score), details)
 
 
 def score_journalisation(payload: dict[str, Any]) -> DomainScore:
-    """Score redo health: archivelog mode, group count, multiplexing and warnings."""
+    """Score journalisation with Deynao's published3-criteria barème.
+
+    Score = UNDO (40) + ARCHIVELOG (35) + REDO (25) — the barème documented in
+    the shipped « Comprendre le Score de Journalisation » modal (maquette05
+    view13). Per-component details feed the hero hover tooltip breakdown.
+    """
     database = payload.get("database")
     redo = payload.get("redo")
     if not isinstance(database, dict) or not isinstance(redo, list):
         return _unavailable()
 
-    warnings = payload.get("warnings")
-    warnings = warnings if isinstance(warnings, list) else []
-    penalty = 0.0
-    if str(database.get("log_mode", "")).upper() != "ARCHIVELOG":
-        penalty += 40
-    if len(redo) < 3:
-        penalty += 20
-    if any(_num(group.get("members")) < 2 for group in redo if isinstance(group, dict)):
-        penalty += 25
-    penalty += len(warnings) * 5
+    def _status(score: int, max_score: int) -> str:
+        if score >= max_score:
+            return "excellent"
+        ratio = score / max_score if max_score else 0.0
+        if ratio >= 0.6:
+            return "good"
+        if ratio >= 0.3:
+            return "warning"
+        return "critical"
 
-    return _available(_score(100.0 - penalty), {
+    # --- Santé UNDO (max40) — V$UNDOSTAT, DBA_TABLESPACES -------------------
+    undo = payload.get("undo") if isinstance(payload.get("undo"), dict) else None
+    undo_pts: int | None = None
+    if undo is not None and undo.get("retention_seconds") is not None and undo.get("used_pct") is not None:
+        used = _num(undo.get("used_pct"))
+        pts = 40 if used < 70 else 35 if used < 80 else 25 if used < 90 else 10
+        if not _is_true(undo.get("autoextend")) and used > 70:
+            pts -= 5
+        retention_min = _num(undo.get("retention_seconds")) / 60.0
+        if retention_min < 15:
+            pts -= 10
+        elif retention_min < 30:
+            pts -= 5
+        undo_pts = max(0, pts)
+
+    # --- Configuration ARCHIVELOG (max35) — V$DATABASE, FRA, dest -----------
+    log_mode = str(database.get("log_mode") or "").upper()
+    fra = payload.get("fra") if isinstance(payload.get("fra"), dict) else {}
+    destinations = payload.get("archive_destinations")
+    destinations = destinations if isinstance(destinations, list) else []
+    has_dest = any(
+        isinstance(d, dict) and d.get("destination") and str(d.get("status") or "").upper() == "VALID"
+        for d in destinations
+    )
+    if log_mode != "ARCHIVELOG":
+        arch_pts = 0
+    elif fra.get("name") and _num(fra.get("limit_gb")) > 0:
+        arch_pts = 35
+    elif has_dest:
+        arch_pts = 30
+    else:
+        arch_pts = 20
+    if arch_pts > 0:
+        dest_pct = _num(fra.get("used_pct")) if fra.get("name") else 0.0
+        if dest_pct > 90:
+            arch_pts -= 15
+        elif dest_pct > 80:
+            arch_pts -= 10
+    arch_pts = max(0, arch_pts)
+
+    # --- Redondance REDO (max25) — V$LOG, V$LOGFILE -------------------------
+    redo_pts = 25
+    if len(redo) < 3:
+        redo_pts -= 10
+    groups = [g for g in redo if isinstance(g, dict)]
+    if any(_num(g.get("members")) < 2 for g in groups):
+        redo_pts -= 5
+    sizes = {_num(g.get("size_mb")) for g in groups if g.get("size_mb") is not None}
+    if len(sizes) > 1:
+        redo_pts -= 3
+    switches_24h = _num(payload.get("switches_24h"))
+    if switches_24h / 24.0 > 4:
+        redo_pts -= 10
+    redo_pts = max(0, redo_pts)
+
+    measured = [p for p in (undo_pts, arch_pts, redo_pts) if p is not None]
+    score = sum(measured)
+    details: dict[str, Any] = {
+        "undo": (
+            {"score": undo_pts, "max_score": 40, "status": _status(undo_pts, 40), "measured": True}
+            if undo_pts is not None
+            else {"measured": False}
+        ),
+        "archivelog": {"score": arch_pts, "max_score": 35, "status": _status(arch_pts, 35), "measured": True},
+        "redo": {"score": redo_pts, "max_score": 25, "status": _status(redo_pts, 25), "measured": True},
         "log_mode": database.get("log_mode"),
         "redo_group_count": len(redo),
-        "warning_count": len(warnings),
-        "penalty": penalty,
-    })
+        "warning_count": len(payload.get("warnings") or []),
+    }
+    if undo_pts is None and not measured:
+        return _unavailable()
+    return _available(_score(score), details)
 
 
 def score_objects(payload: dict[str, Any]) -> DomainScore:
-    """Score schema validity from the count of invalid objects."""
+    """Score objets with Deynao's barème (maquette10 view13).
+
+    Score = Tables (30) + Index (30) + Invalides (25) + Stats (15).
+    """
     invalid = payload.get("invalid_objects")
     if not isinstance(invalid, list):
         return _unavailable()
-    count = len(invalid)
-    penalty = min(15.0, count * 15)
-    return _available(_score(100.0 - penalty), {
-        "invalid_object_count": count,
-        "penalty": penalty,
-    })
+
+    def _status(score: int, max_score: int) -> str:
+        if score >= max_score:
+            return "excellent"
+        ratio = score / max_score if max_score else 0.0
+        if ratio >= 0.6:
+            return "good"
+        if ratio >= 0.3:
+            return "warning"
+        return "critical"
+
+    # --- Tables (max30) — tables sans statistiques --------------------------
+    tables_stats = payload.get("tables_stats") if isinstance(payload.get("tables_stats"), dict) else {}
+    tables_pts: int | None = None
+    tables_no_stats_pct: float | None = None
+    t_total = _num(tables_stats.get("total"))
+    if t_total > 0:
+        tables_no_stats_pct = _num(tables_stats.get("no_stats")) / t_total * 100.0
+        tables_pts = 30
+        if tables_no_stats_pct > 70:
+            tables_pts -= 15
+        elif tables_no_stats_pct > 50:
+            tables_pts -= 10
+        elif tables_no_stats_pct > 30:
+            tables_pts -= 5
+
+    # --- Index (max30) — UNUSABLE -10, INVALID -5 ---------------------------
+    idx = payload.get("indexes_status") if isinstance(payload.get("indexes_status"), dict) else {}
+    index_pts: int | None = None
+    if payload.get("indexes_status") is not None:
+        index_pts = max(0, 30 - int(_num(idx.get("unusable"))) * 10 - int(_num(idx.get("invalid"))) * 5)
+
+    # --- Invalides applicatifs (max25) — len(invalid_objects) ---------------
+    n_invalid = len(invalid)
+    invalid_pts = (
+        25 if n_invalid == 0 else 20 if n_invalid <= 5 else 15 if n_invalid <= 10
+        else 10 if n_invalid <= 20 else 5 if n_invalid <= 50 else 0
+    )
+
+    # --- Stats obsolètes (max15) — last_analyzed >90j, tables appli. -------
+    stats = payload.get("stats_obsolete") if isinstance(payload.get("stats_obsolete"), dict) else {}
+    stats_pts: int | None = None
+    stats_obsolete_pct: float | None = None
+    s_total = _num(stats.get("total"))
+    if s_total > 0:
+        stats_obsolete_pct = _num(stats.get("obsolete")) / s_total * 100.0
+        stats_pts = 15
+        if stats_obsolete_pct > 70:
+            stats_pts = 0
+        elif stats_obsolete_pct > 50:
+            stats_pts = 5
+        elif stats_obsolete_pct > 30:
+            stats_pts = 10
+        elif stats_obsolete_pct > 10:
+            stats_pts = 12
+
+    measured = [p for p in (tables_pts, index_pts, invalid_pts, stats_pts) if p is not None]
+    score = sum(measured)
+    details: dict[str, Any] = {
+        "tables": (
+            {"score": tables_pts, "max_score": 30, "status": _status(tables_pts, 30), "measured": True}
+            if tables_pts is not None
+            else {"measured": False}
+        ),
+        "indexes": (
+            {"score": index_pts, "max_score": 30, "status": _status(index_pts, 30), "measured": True}
+            if index_pts is not None
+            else {"measured": False}
+        ),
+        "invalides": {"score": invalid_pts, "max_score": 25, "status": _status(invalid_pts, 25), "measured": True},
+        "stats": (
+            {"score": stats_pts, "max_score": 15, "status": _status(stats_pts, 15), "measured": True}
+            if stats_pts is not None
+            else {"measured": False}
+        ),
+        "invalid_count": n_invalid,
+        "tables_no_stats_pct": round(tables_no_stats_pct, 2) if tables_no_stats_pct is not None else None,
+        "stats_obsolete_pct": round(stats_obsolete_pct, 2) if stats_obsolete_pct is not None else None,
+    }
+    if not measured:
+        return _unavailable()
+    return _available(_score(score), details)
 
 
 def score_locks(payload: dict[str, Any]) -> DomainScore:
-    """Score contention from blocking locks and blocked sessions."""
+    """Score contention with Deynao's published barème (maquette07 view13).
+
+    Score = Verrous bloquants (40) + Sessions en attente (30) + Deadlocks (30).
+    Per-component details feed the hero hover tooltip breakdown.
+    """
     summary = payload.get("summary")
     blocked = payload.get("blocked_sessions")
     if not isinstance(summary, dict) or not isinstance(blocked, list):
         return _unavailable()
-    blocking_locks = _num(summary.get("blocking_locks"))
-    blocked_sessions = len(blocked)
-    penalty = min(60.0, blocking_locks * 10 + blocked_sessions * 10)
-    return _available(_score(100.0 - penalty), {
-        "blocking_locks": int(blocking_locks),
-        "blocked_sessions": blocked_sessions,
-        "penalty": penalty,
-    })
+
+    def _status(score: int, max_score: int) -> str:
+        if score >= max_score:
+            return "excellent"
+        ratio = score / max_score if max_score else 0.0
+        if ratio >= 0.6:
+            return "good"
+        if ratio >= 0.3:
+            return "warning"
+        return "critical"
+
+    # --- Verrous bloquants (max40) — V$LOCK BLOCK=1 -------------------------
+    blocking = int(_num(summary.get("blocking_locks")))
+    blocking_pts = (
+        40 if blocking == 0 else 30 if blocking <= 2 else 20
+        if blocking <= 5 else 10 if blocking <= 10 else 0
+    )
+
+    # --- Sessions en attente (max30) — V$SESSION event lock -----------------
+    waits_raw = payload.get("lock_waits")
+    waiting_pts: int | None = None
+    waiting_count = 0
+    if isinstance(waits_raw, list):
+        waiting_count = len([w for w in waits_raw if isinstance(w, dict)])
+        waiting_pts = (
+            30 if waiting_count <= 5 else 25 if waiting_count <= 10
+            else 15 if waiting_count <= 20 else 5
+        )
+
+    # --- Deadlocks (max30) — V$SYSSTAT total / uptime instance --------------
+    deadlocks_pts: int | None = None
+    deadlock_freq_per_day = None
+    dl_total = payload.get("deadlocks_total")
+    uptime_s = _num(payload.get("uptime_s"))
+    if isinstance(dl_total, (int, float)) and not isinstance(dl_total, bool) and uptime_s > 0:
+        deadlock_freq_per_day = _num(dl_total) / (uptime_s / 86400.0)
+        deadlocks_pts = (
+            30 if deadlock_freq_per_day == 0 else
+            25 if deadlock_freq_per_day < 0.05 else
+            20 if deadlock_freq_per_day < 0.5 else
+            10 if deadlock_freq_per_day < 2 else 0
+        )
+
+    measured = [p for p in (blocking_pts, waiting_pts, deadlocks_pts) if p is not None]
+    score = sum(measured)
+    details: dict[str, Any] = {
+        "blocking_locks": {
+            "score": blocking_pts, "max_score": 40,
+            "status": _status(blocking_pts, 40), "measured": True,
+        },
+        "waiting_sessions": (
+            {"score": waiting_pts, "max_score": 30, "status": _status(waiting_pts, 30), "measured": True}
+            if waiting_pts is not None
+            else {"measured": False}
+        ),
+        "deadlocks": (
+            {"score": deadlocks_pts, "max_score": 30, "status": _status(deadlocks_pts, 30), "measured": True}
+            if deadlocks_pts is not None
+            else {"measured": False}
+        ),
+        "blocking_count": blocking,
+        "waiting_count": waiting_count,
+        "deadlocks_total": int(_num(dl_total)) if isinstance(dl_total, (int, float)) else None,
+        "deadlock_freq_per_day": round(deadlock_freq_per_day, 4) if deadlock_freq_per_day is not None else None,
+    }
+    return _available(_score(score), details)
 
 
 def score_jobs(payload: dict[str, Any]) -> DomainScore:
-    """Score scheduler health from failed, broken and running jobs."""
+    """Score scheduler health with Deynao's barème (maquette08 view13).
+
+    Score = Jobs échoués (55) + Planification (45).
+    """
     summary = payload.get("summary")
     if not isinstance(summary, dict):
         return _unavailable()
-    failed = _num(summary.get("failed_jobs"))
-    broken = _num(summary.get("broken_jobs"))
-    running = _num(summary.get("running_jobs"))
-    penalty = min(60.0, (failed + broken) * 10 + running * 2)
-    return _available(_score(100.0 - penalty), {
-        "failed_jobs": int(failed),
-        "broken_jobs": int(broken),
-        "running_jobs": int(running),
-        "penalty": penalty,
-    })
+
+    def _status(score: int, max_score: int) -> str:
+        if score >= max_score:
+            return "excellent"
+        ratio = score / max_score if max_score else 0.0
+        if ratio >= 0.6:
+            return "good"
+        if ratio >= 0.3:
+            return "warning"
+        return "critical"
+
+    # --- Jobs échoués (max55) — state FAILED / BROKEN -----------------------
+    failed = int(_num(summary.get("failed_jobs")))
+    broken = int(_num(summary.get("broken_jobs")))
+    total = _num(summary.get("total_jobs"))
+    if broken > 0:
+        failed_pts = 0
+    elif failed == 0:
+        failed_pts = 55
+    else:
+        pct = (failed / total * 100.0) if total > 0 else 100.0
+        failed_pts = 40 if pct <= 5 else 25 if pct <= 10 else 15
+
+    # --- Planification (max45) — enabled / scheduled / late -----------------
+    plan_pts: int | None = None
+    if "enabled_jobs" in summary:
+        enabled = int(_num(summary.get("enabled_jobs")))
+        scheduled = int(_num(summary.get("scheduled_jobs")))
+        late = int(_num(summary.get("late_jobs")))
+        if enabled == 0:
+            plan_pts = 0
+        elif late >= 3:
+            plan_pts = 15
+        elif late >= 1:
+            plan_pts = 30
+        elif scheduled > 0:
+            plan_pts = 45
+        else:
+            plan_pts = 20
+
+    measured = [p for p in (failed_pts, plan_pts) if p is not None]
+    score = sum(measured)
+    details: dict[str, Any] = {
+        "failed_jobs": {
+            "score": failed_pts, "max_score": 55,
+            "status": _status(failed_pts, 55), "measured": True,
+        },
+        "planification": (
+            {"score": plan_pts, "max_score": 45, "status": _status(plan_pts, 45), "measured": True}
+            if plan_pts is not None
+            else {"measured": False}
+        ),
+        "failed_count": failed,
+        "broken_count": broken,
+        "enabled_count": int(_num(summary.get("enabled_jobs"))),
+        "scheduled_count": int(_num(summary.get("scheduled_jobs"))),
+        "late_count": int(_num(summary.get("late_jobs"))),
+    }
+    if not measured:
+        return _unavailable()
+    return _available(_score(score), details)
 
 
 def score_waits(payload: dict[str, Any]) -> DomainScore:
-    """Score wait pressure from cumulative wait time across wait classes."""
+    """Score wait pressure with Deynao's published barème (maquette06 view13).
+
+    Score = Latence I/O (40) + Sessions critiques (30) + Classes (30).
+    Per-component details feed the hero hover tooltip breakdown.
+    """
     wait_classes = payload.get("wait_classes")
     if not isinstance(wait_classes, list):
         return _unavailable()
-    total = sum(
-        _num(item.get("time_waited_s"))
-        for item in wait_classes
-        if isinstance(item, dict)
+
+    def _status(score: int, max_score: int) -> str:
+        if score >= max_score:
+            return "excellent"
+        ratio = score / max_score if max_score else 0.0
+        if ratio >= 0.6:
+            return "good"
+        if ratio >= 0.3:
+            return "warning"
+        return "critical"
+
+    # --- Latence I/O (max40) — V$SYSTEM_EVENT, règle des10 ms ---------------
+    io_raw = payload.get("io_latency_ms")
+    io_latency = float(io_raw) if isinstance(io_raw, (int, float)) and not isinstance(io_raw, bool) else None
+    io_pts: int | None = None
+    if io_latency is not None:
+        io_pts = 40 if io_latency < 5 else 30 if io_latency < 10 else 15 if io_latency < 20 else 5
+
+    # --- Sessions critiques (max30) — V$SESSION USER non-Idle (>60/>300s) ---
+    current = payload.get("current_waits")
+    current_rows = [r for r in current if isinstance(r, dict)] if isinstance(current, list) else []
+    sessions_pts: int | None = None
+    crit_count = warn_count = 0
+    if isinstance(current, list):
+        for row in current_rows:
+            secs = _num(row.get("seconds_in_wait"))
+            if secs > 300:
+                crit_count += 1
+            elif secs > 60:
+                warn_count += 1
+        if crit_count == 0 and warn_count == 0:
+            sessions_pts = 30
+        elif crit_count == 0 and warn_count <= 2:
+            sessions_pts = 25
+        elif crit_count <= 2:
+            sessions_pts = 10
+        else:
+            sessions_pts = 5
+
+    # --- Classes problématiques (max30) — part Concurrency/Config/Application
+    total_time = sum(_num(c.get("time_waited_s")) for c in wait_classes if isinstance(c, dict))
+    problem_names = {"Concurrency", "Configuration", "Application"}
+    problem_time = sum(
+        _num(c.get("time_waited_s"))
+        for c in wait_classes
+        if isinstance(c, dict) and str(c.get("wait_class") or "") in problem_names
     )
-    penalty = min(50.0, total / 60)
-    return _available(_score(100.0 - penalty), {
-        "total_time_waited_s": total,
-        "penalty": penalty,
-    })
+    classes_pts: int | None = None
+    problem_ratio = None
+    if total_time > 0:
+        problem_ratio = problem_time / total_time * 100.0
+        classes_pts = (
+            30 if problem_ratio < 5 else 20 if problem_ratio < 15
+            else 15 if problem_ratio < 30 else 5
+        )
+
+    measured = [p for p in (io_pts, sessions_pts, classes_pts) if p is not None]
+    score = sum(measured)
+    details: dict[str, Any] = {
+        "io_latency": (
+            {"score": io_pts, "max_score": 40, "status": _status(io_pts, 40), "measured": True}
+            if io_pts is not None
+            else {"measured": False}
+        ),
+        "sessions": (
+            {"score": sessions_pts, "max_score": 30, "status": _status(sessions_pts, 30), "measured": True}
+            if sessions_pts is not None
+            else {"measured": False}
+        ),
+        "classes": (
+            {"score": classes_pts, "max_score": 30, "status": _status(classes_pts, 30), "measured": True}
+            if classes_pts is not None
+            else {"measured": False}
+        ),
+        "io_latency_ms": io_latency,
+        "critical_sessions": crit_count,
+        "warning_sessions": warn_count,
+        "problem_ratio": round(problem_ratio, 2) if problem_ratio is not None else None,
+    }
+    if not measured:
+        return _unavailable()
+    return _available(_score(score), details)
 
 
 def score_files(payload: dict[str, Any]) -> DomainScore:
@@ -370,48 +880,229 @@ def score_files(payload: dict[str, Any]) -> DomainScore:
 
 
 def score_processes(payload: dict[str, Any]) -> DomainScore:
-    """Score session health from the blocked-session count."""
+    """Score process health with Deynao's published components.
+
+    Score = Essentiels (40) + Slots (30) + Mémoire PGA (30), the barème
+    documented in the shipped « Comprendre le Score des Processus » modal.
+    The per-component breakdown (details) feeds the hero hover tooltip and
+    always sums to the returned score.
+    """
     summary = payload.get("summary")
     if not isinstance(summary, dict):
         return _unavailable()
-    blocked = _num(summary.get("blocked_sessions"))
-    penalty = min(50.0, blocked * 10)
-    return _available(_score(100.0 - penalty), {
-        "blocked_sessions": int(blocked),
-        "penalty": penalty,
-    })
+    raw_rows = payload.get("background_processes")
+    rows = [r for r in raw_rows if isinstance(r, dict)] if isinstance(raw_rows, list) else []
+    ess_measured = isinstance(raw_rows, list)
+
+    def _status(score: int, max_score: int) -> str:
+        if score >= max_score:
+            return "excellent"
+        ratio = score / max_score if max_score else 0.0
+        if ratio >= 0.6:
+            return "good"
+        if ratio >= 0.3:
+            return "warning"
+        return "critical"
+
+    # Essentiels: 5/5 → 40, 4/5 → 30, 3/5 → 20, <3 → 0.
+    essential = {"PMON", "SMON", "LGWR", "DBW0", "CKPT"}
+    present = sum(1 for r in rows if str(r.get("name") or "").upper() in essential)
+    ess_pts = {5: 40, 4: 30, 3: 20}.get(present, 0)
+
+    # Slots processus: usage = background + user sessions vs PROCESSES.
+    max_processes = _num(summary.get("max_processes"))
+    slots_used = len(rows) + _num(summary.get("total_sessions"))
+    slots_pts: int | None = None
+    if max_processes > 0:
+        pct = slots_used / max_processes * 100.0
+        slots_pts = 30 if pct <= 70 else 20 if pct <= 80 else 10 if pct <= 90 else 0
+
+    # Mémoire PGA vs PGA_AGGREGATE_TARGET (+ hard limit near ≥150%).
+    target_mb = _num(summary.get("pga_aggregate_target")) / 1048576.0
+    limit_mb = _num(summary.get("pga_aggregate_limit")) / 1048576.0
+    used_mb = sum(_num(r.get("pga_used_mb")) for r in rows)
+    mem_pts: int | None = None
+    if target_mb > 0:
+        pct = used_mb / target_mb * 100.0
+        if pct < 100:
+            mem_pts = 30
+        elif pct < 120:
+            mem_pts = 25
+        elif pct < 150:
+            mem_pts = 15
+        else:
+            near_hard_limit = limit_mb > 0 and used_mb / limit_mb * 100.0 >= 50.0
+            mem_pts = 5 if near_hard_limit else 15
+
+    score = (ess_pts if ess_measured else 0) + (slots_pts or 0) + (mem_pts or 0)
+    details: dict[str, Any] = {
+        "critical_processes": (
+            {"score": ess_pts, "max_score": 40, "status": _status(ess_pts, 40), "measured": True}
+            if ess_measured
+            else {"measured": False}
+        ),
+        "availability": (
+            {"score": slots_pts, "max_score": 30, "status": _status(slots_pts, 30), "measured": True}
+            if slots_pts is not None
+            else {"measured": False}
+        ),
+        "memory_efficiency": (
+            {"score": mem_pts, "max_score": 30, "status": _status(mem_pts, 30), "measured": True}
+            if mem_pts is not None
+            else {"measured": False}
+        ),
+        "blocked_sessions": int(_num(summary.get("blocked_sessions"))),
+    }
+    if not ess_measured and slots_pts is None and mem_pts is None:
+        # Legacy payload without process data: nothing measurable at all.
+        return _unavailable()
+    return _available(_score(score), details)
 
 
 def score_alerts(payload: dict[str, Any]) -> DomainScore:
-    """Score diagnostic alerts, weighting severity levels 1-4 as critical."""
+    """Score alertes avec le barème Deynao (maquette12 view13, fenêtre24h).
+
+    Score =100 − Critiques − Warnings − Volume − Diversité − Récence.
+    """
     alerts = payload.get("alerts")
     if not isinstance(alerts, list):
         return _unavailable()
-    critical_count = sum(
-        1
-        for alert in alerts
-        if isinstance(alert, dict)
-        and alert.get("message_level") is not None
-        and _num(alert.get("message_level")) <= 4
-    )
-    penalty = min(15.0, len(alerts) * 2.5) + min(20.0, critical_count * 10)
-    return _available(_score(100.0 - penalty), {
-        "alert_count": len(alerts),
-        "critical_count": critical_count,
-        "penalty": penalty,
-    })
+    now = datetime.now(timezone.utc)
+
+    def _parse(value: object) -> datetime | None:
+        if not isinstance(value, str) or not value.strip():
+            return None
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00").replace(" ", "T", 1))
+        except ValueError:
+            return None
+        return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+    rows = [a for a in alerts if isinstance(a, dict)]
+    # --- Critiques : épisodes (même code, écarts <60 min) ×15, facteur ancienneté, max60
+    critical = [a for a in rows if a.get("message_level") is not None and _num(a.get("message_level")) <= 1]
+    by_code: dict[str, list[datetime | None]] = {}
+    for a in sorted(critical, key=lambda x: str(x.get("originating_timestamp") or "")):
+        code = str(a.get("message_text") or "UNKNOWN")[:120]
+        ts = _parse(a.get("originating_timestamp"))
+        bucket = by_code.setdefault(code, [])
+        if not bucket or (ts is not None and bucket[-1] is not None
+                          and (ts - bucket[-1]).total_seconds() >= 3600):
+            bucket.append(ts)
+        elif ts is not None:
+            bucket[-1] = ts
+    crit_penalty = 0.0
+    for code, bucket in by_code.items():
+        last = max((t for t in bucket if t is not None), default=None)
+        factor = 1.0
+        if last is not None:
+            age_h = (now - last).total_seconds() / 3600.0
+            factor = 1.0 if age_h < 24 else 0.5 if age_h <= 72 else 0.25
+        crit_penalty += 15.0 * factor
+    crit_penalty = min(60.0, crit_penalty)
+
+    # --- Warnings : min(log(1+N)×7,30)
+    warn_count = sum(1 for a in rows if a.get("message_level") is not None
+                     and _num(a.get("message_level")) == 2)
+    warn_penalty = min(math.log(1 + warn_count) * 7, 30) if warn_count else 0.0
+
+    # --- Volume : N>10 → min(log(N/10)×8,20)
+    total = len(rows)
+    volume_penalty = min(math.log(total / 10.0) * 8, 20) if total > 10 else 0.0
+
+    # --- Diversité : codes uniques >10 → min(log(N/10)×15,15)
+    unique_codes = len({str(a.get("message_text") or "")[:120] for a in rows})
+    diversity_penalty = min(math.log(unique_codes / 10.0) * 15, 15) if unique_codes > 10 else 0.0
+
+    # --- Récence (<1h) : min(N×3,10)
+    recent = sum(1 for a in rows
+                 if (ts := _parse(a.get("originating_timestamp"))) is not None
+                 and (now - ts).total_seconds() < 3600)
+    recency_penalty = min(recent * 3.0, 10)
+
+    total_penalty = crit_penalty + warn_penalty + volume_penalty + diversity_penalty + recency_penalty
+
+    def _comp(pen: float, mx: int) -> dict[str, Any]:
+        pts = max(0, int(round(mx - pen)))
+        status = "excellent" if pts >= mx else "good" if pts >= mx * 0.6 else "warning" if pts >= mx * 0.3 else "critical"
+        return {"score": pts, "max_score": mx, "status": status, "measured": True}
+
+    details: dict[str, Any] = {
+        "critiques": _comp(crit_penalty, 60),
+        "warnings": _comp(warn_penalty, 30),
+        "volume": _comp(volume_penalty, 20),
+        "diversite": _comp(diversity_penalty, 15),
+        "recence": _comp(recency_penalty, 10),
+        "alert_count": total,
+        "critical_episodes": len(by_code),
+        "warning_count": warn_count,
+        "recent_count": recent,
+    }
+    return _available(_score(100.0 - total_penalty), details)
 
 
 def score_licensing(payload: dict[str, Any]) -> DomainScore:
-    """Score licence coverage from detected features and options (weight 0)."""
+    """Indice de vigilance licences (maquette14 view13, poids0).
+
+    Indice = Options (35) + Packs (25) + Usage payant (25) + Couverture (15).
+    """
     features = payload.get("features")
     options = payload.get("options")
     if not isinstance(features, list) or not isinstance(options, list):
         return _unavailable()
-    return _available(_score(min(100.0, len(features) * 0.5 + len(options) * 0.25)), {
-        "feature_count": len(features),
-        "option_count": len(options),
-    })
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+
+    def _comp(pts: int, mx: int) -> dict[str, Any]:
+        pts = max(0, min(mx, pts))
+        status = "excellent" if pts >= mx else "good" if pts >= mx * 0.6 else "warning" if pts >= mx * 0.3 else "critical"
+        return {"score": pts, "max_score": mx, "status": status, "measured": True}
+
+    # --- Options payantes (35) : −5 par option, plancher0
+    paid_names = {
+        "PARTITIONING", "OLAP", "SPATIAL", "DATAMASKING", "ADVANCED COMPRESSION",
+        "ADVANCED SECURITY", "LABEL SECURITY", "DATABASE VAULT", "REAL APPLICATION CLUSTERS",
+        "ADVANCED INDEXING",
+    }
+    paid_options = sum(
+        1 for o in options
+        if isinstance(o, dict)
+        and str(o.get("value") or "").upper() == "TRUE"
+        and str(o.get("parameter") or "").upper().replace("_", " ") in paid_names
+    )
+    options_pts = max(0, 35 - paid_options * 5)
+
+    # --- Management Packs (25) : NONE→25, DIAG/TUNING→8, DIAG+TUNING→0
+    pack = str(summary.get("management_pack_access") or "NONE").upper()
+    if pack in {"NONE", "", "NONE "}:
+        packs_pts = 25
+    elif pack in {"DIAGNOSTIC", "TUNING"}:
+        packs_pts = 8
+    else:
+        packs_pts = 0
+
+    # --- Usage payant (25) :25 −3×usages, plancher0
+    usage_count = int(_num(summary.get("paid_usage_count")))
+    if not usage_count:
+        usage_count = sum(1 for f in features if isinstance(f, dict)
+                         and str(f.get("currently_used") or "").upper() == "TRUE")
+    usage_pts = max(0, 25 - usage_count * 3)
+
+    # --- Couverture (15) :7/7→15,6→10,5→5,≤4→0
+    coverage = int(_num(summary.get("coverage_sources")))
+    coverage_pts = 15 if coverage >= 7 else 10 if coverage == 6 else 5 if coverage == 5 else 0
+
+    score = options_pts + packs_pts + usage_pts + coverage_pts
+    details: dict[str, Any] = {
+        "options": _comp(options_pts, 35),
+        "packs": _comp(packs_pts, 25),
+        "usage": _comp(usage_pts, 25),
+        "couverture": _comp(coverage_pts, 15),
+        "paid_options": paid_options,
+        "management_pack_access": pack,
+        "paid_usage_count": usage_count,
+        "coverage_sources": coverage,
+    }
+    return _available(_score(score), details)
 
 
 _SCORE_FUNCTIONS: dict[str, Callable[..., DomainScore]] = {
@@ -1606,7 +2297,11 @@ def _pga_alert(used_pct: object, multipass: object = None) -> tuple[str, str]:
 def _wait_class_breakdown(
     wait_classes: object,
 ) -> tuple[list[dict[str, Any]], float | None]:
-    """Rename wait-class rows and compute each share of total wait time."""
+    """Rename wait-class rows and compute each share of total wait time.
+
+    Deynao keeps the six largest classes and rounds shares to one decimal;
+    shares are computed against the full total, before the cut.
+    """
     rows = [item for item in _list(wait_classes) if isinstance(item, dict)]
     if not rows:
         return [], None
@@ -1617,12 +2312,12 @@ def _wait_class_breakdown(
             "time_seconds": item.get("time_waited_s"),
             "waits": item.get("total_waits"),
             "pct": (
-                round(_num(item.get("time_waited_s")) / total * 100, 2)
+                round(_num(item.get("time_waited_s")) / total * 100, 1)
                 if total > 0
                 else None
             ),
         }
-        for item in rows
+        for item in rows[:6]
     ]
     return breakdown, total
 
@@ -1822,7 +2517,9 @@ def _performance_sga_state(sga: dict[str, Any]) -> dict[str, Any]:
     used = _fmt_mb(used_mb)
     free = _fmt_mb(free_mb)
     target_mb = sga.get("target_mb")
+    memory_target_mb = sga.get("memory_target_mb")
     max_mb = sga.get("max_mb")
+    effective_target_mb = _effective_sga_target(target_mb, memory_target_mb)
     target = _fmt_mb(target_mb)
     level, message = _sga_alert(used_pct)
     return {
@@ -1838,11 +2535,11 @@ def _performance_sga_state(sga: dict[str, Any]) -> dict[str, Any]:
         "occupation_label": _SGA_OCCUPATION_LABEL,
         "usage_label": _sga_usage_label(used_pct, free_pct),
         "target_mb": target_mb,
-        "memory_target_mb": target_mb,
-        "effective_target_mb": target_mb,
+        "memory_target_mb": memory_target_mb,
+        "effective_target_mb": effective_target_mb,
         "target_formatted": target,
-        "memory_target_formatted": target,
-        "effective_target_formatted": target,
+        "memory_target_formatted": _fmt_mb(memory_target_mb),
+        "effective_target_formatted": _fmt_mb(effective_target_mb),
         "max_mb": max_mb,
         "max_formatted": _fmt_mb(max_mb),
         "alert_level": level,
@@ -1940,6 +2637,39 @@ def _performance_pga_state(
     }
 
 
+def _effective_sga_target(target_mb: object, memory_target_mb: object) -> object:
+    """ASMM wins over AMM; both zero stays zero (Deynao parity), none stays none."""
+    if target_mb is None and memory_target_mb is None:
+        return None
+    if _num(target_mb) and _num(target_mb) > 0:
+        return target_mb
+    return memory_target_mb if memory_target_mb is not None else target_mb
+
+
+def _performance_sga_components(rows: object) -> list[dict[str, Any]]:
+    """Project v$sga_dynamic_components rows into Deynao's component shape.
+
+    Rows only exist for dynamically managed pools; membership in the view
+    implies the pool is resizeable and dynamically managed (Deynao parity).
+    """
+    components: list[dict[str, Any]] = []
+    for item in _list(rows):
+        if not isinstance(item, dict):
+            continue
+        name = item.get("component") or item.get("name")
+        size_mb = _num(item.get("size_mb"))
+        if name is None or size_mb is None:
+            continue
+        components.append({
+            "name": str(name),
+            "size_mb": size_mb,
+            "size_formatted": f"{size_mb} MB",
+            "resizeable": True,
+            "is_dynamic": True,
+        })
+    return components
+
+
 def _performance_memory_state(performance: dict[str, Any]) -> dict[str, Any]:
     """Assemble the memory section from the performance collector snapshot."""
     sga = _dict(performance.get("sga"))
@@ -1948,7 +2678,7 @@ def _performance_memory_state(performance: dict[str, Any]) -> dict[str, Any]:
     return {
         "sga": _performance_sga_state(sga),
         "pga": _performance_pga_state(pga, _dict(performance.get("workarea")), warnings),
-        "components": [],
+        "components": _performance_sga_components(performance.get("sga_components")),
         "data_available": bool(sga) or bool(pga),
     }
 
@@ -2003,15 +2733,39 @@ def _performance_sessions_state(
     }
 
 
+def _top_cpu_session_rows(rows: object) -> list[dict[str, Any]]:
+    """Project the collector's CPU-ranked user sessions (Deynao shape)."""
+    sessions: list[dict[str, Any]] = []
+    for item in _list(rows):
+        if not isinstance(item, dict):
+            continue
+        sessions.append({
+            "sid": item.get("sid"),
+            "serial": _first_present(item, "serial#", "serial"),
+            "username": item.get("username"),
+            "program": item.get("program"),
+            "status": item.get("status"),
+            "cpu_seconds": item.get("cpu_seconds"),
+            "wait_class": item.get("wait_class"),
+            "event": item.get("event"),
+        })
+    return sessions
+
+
 def _performance_cpu_usage_state(performance: dict[str, Any]) -> dict[str, Any]:
     """Project CPU ratios and host metric; uncollected fields stay null."""
     ratios = _dict(performance.get("ratios"))
     host_cpu_pct = _sysmetric_value(performance.get("sysmetric"), "Host CPU Utilization (%)")
     db_cpu_ratio = ratios.get("db_cpu_ratio_pct")
     db_wait_ratio = ratios.get("db_wait_ratio_pct")
+    cpu_per_sec = _sysmetric_value(performance.get("sysmetric"), "CPU Usage Per Sec")
+    response_sec = _sysmetric_value(performance.get("sysmetric"), "SQL Service Response Time")
     return {
         "host_cpu_pct": host_cpu_pct,
-        "cpu_usage_per_sec": None,
+        "cpu_usage_per_sec": cpu_per_sec,
+        # Deynao's own response_time_ms stays 0 (dead field); we surface the
+        # already-collected SQL Service Response Time converted to milliseconds.
+        "response_time_ms": round(response_sec * 1000, 2) if response_sec is not None else None,
         "db_cpu_ratio": db_cpu_ratio,
         "db_wait_ratio": db_wait_ratio,
         "no_db_time": (
@@ -2060,7 +2814,12 @@ def _performance_advanced_metrics_state(
     return {
         "aas": aas,
         "cpu_count": cpu_count,
-        "aas_ratio": _ratio_pct(aas, cpu_count),
+        # Deynao stores the raw decimal ratio (interpretation gates: 0.5/1/2).
+        "aas_ratio": (
+            round(_num(aas) / cpu_count, 2)
+            if aas is not None and cpu_count
+            else None
+        ),
         "db_time_per_sec": db_time_per_sec,
         "uptime_seconds": uptime_seconds,
         "data_available": aas is not None or db_time_per_sec is not None,
@@ -2093,7 +2852,7 @@ def _performance_cpu_state(
     usage = _performance_cpu_usage_state(performance)
     advanced = _performance_advanced_metrics_state(performance, instance, now)
     breakdown, total_wait = _wait_class_breakdown(waits.get("wait_classes"))
-    top_rows = _top_session_rows(performance.get("active_sessions"))
+    top_rows = _top_cpu_session_rows(performance.get("top_cpu_sessions"))
     return {
         "usage": usage,
         "top_sql": _performance_top_sql_state(performance),
@@ -2109,35 +2868,57 @@ def _performance_cpu_state(
 
 
 def _performance_io_state(performance: dict[str, Any]) -> dict[str, Any]:
-    """Project I/O stats; counters absent from the collector stay null."""
+    """Project I/O stats and top segments from the collector counters."""
     cache_hit_ratio = _dict(performance.get("ratios")).get("buffer_cache_hit_pct")
+    counters = _dict(performance.get("io_counters"))
     stats = {
-        "physical_reads": None,
-        "physical_writes": None,
-        "logical_reads": None,
+        "physical_reads": counters.get("physical_reads"),
+        "physical_writes": counters.get("physical_writes"),
+        "logical_reads": counters.get("logical_reads"),
         "cache_hit_ratio": cache_hit_ratio,
         "data_available": cache_hit_ratio is not None,
     }
-    return {"stats": stats, "top_segments": [], "data_available": stats["data_available"]}
+    top_segments: list[dict[str, Any]] = []
+    for item in _list(performance.get("top_segments")):
+        if not isinstance(item, dict):
+            continue
+        reads = _num(item.get("reads")) or 0
+        writes = _num(item.get("writes")) or 0
+        top_segments.append({
+            "owner": item.get("owner"),
+            "object_name": item.get("object_name"),
+            "object_type": item.get("object_type"),
+            "tablespace": item.get("tablespace") or item.get("tablespace_name"),
+            "reads": reads,
+            "writes": writes,
+            "total_io": reads + writes,
+        })
+    return {
+        "stats": stats,
+        "top_segments": top_segments,
+        "data_available": stats["data_available"],
+    }
 
 
 def _performance_cache_state(performance: dict[str, Any]) -> dict[str, Any]:
-    """Project cache hit ratios and their qualitative status."""
+    """Project cache hit ratios, counters and their qualitative status."""
     ratios = _dict(performance.get("ratios"))
     buffer_hit = ratios.get("buffer_cache_hit_pct")
     library_hit = ratios.get("library_cache_hit_pct")
+    counters = _dict(performance.get("io_counters"))
+    library = _dict(performance.get("library_cache"))
     return {
         "buffer_cache": {
             "hit_ratio": buffer_hit,
-            "logical_reads": None,
-            "physical_reads": None,
+            "logical_reads": counters.get("logical_reads"),
+            "physical_reads": counters.get("physical_reads"),
             "status": _cache_status(buffer_hit),
         },
         "library_cache": {
             "hit_ratio": library_hit,
-            "pins": None,
-            "hits": None,
-            "reloads": None,
+            "pins": library.get("pins"),
+            "hits": library.get("hits"),
+            "reloads": library.get("reloads"),
             "status": _cache_status(library_hit),
         },
         "data_available": buffer_hit is not None or library_hit is not None,

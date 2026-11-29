@@ -42,10 +42,49 @@ class BackupCollector(OracleCollector):
             """) or {}
             if last_ok.get('last_success') is not None:
                 last_ok['last_success'] = str(last_ok['last_success'])
+            # Barème Deynao (maquette11 view13) : RTO/ARCH/RPO/FRA/AUTOBACKUP/espace.
+            last_complete = fetch_one(conn, """
+                SELECT MAX(end_time) AS last_complete
+                FROM v$rman_backup_job_details
+                WHERE status = 'COMPLETED' AND input_type = 'DB FULL'
+            """) or {}
+            if last_complete.get('last_complete') is not None:
+                last_complete['last_complete'] = str(last_complete['last_complete'])
+            last_archive = fetch_one(conn, """
+                SELECT MAX(completion_time) AS last_archive
+                FROM v$archived_log WHERE completion_time IS NOT NULL
+            """) or {}
+            if last_archive.get('last_archive') is not None:
+                last_archive['last_archive'] = str(last_archive['last_archive'])
+            log_mode = fetch_one(conn, "SELECT log_mode FROM v$database") or {}
+            fra = fetch_one(conn, """
+                SELECT name,
+                       ROUND(space_limit / 1048576, 2) AS limit_mb,
+                       ROUND(space_used / 1048576, 2) AS used_mb,
+                       ROUND(space_used / NULLIF(space_limit, 0) * 100, 2) AS used_pct
+                FROM v$recovery_file_dest
+            """) or {}
+            dest = fetch_one(conn, """
+                SELECT COUNT(*) AS n FROM v$archive_dest
+                WHERE status = 'VALID' AND destination IS NOT NULL
+            """) or {}
+            auto = fetch_one(conn, """
+                SELECT value FROM v$rman_configuration
+                WHERE name = 'CONTROLFILE AUTOBACKUP'
+            """) or {}
             return CollectorResult(domain="backup", status="success", collected_at=collected_at,
                                    duration_ms=int((time.perf_counter()-started)*1000),
                                    summary="Sauvegardes RMAN collectées.",
-                                   payload={"last_success": last_ok.get('last_success'), "jobs": jobs})
+                                   payload={
+                                       "last_success": last_ok.get('last_success'),
+                                       "jobs": jobs,
+                                       "last_complete": last_complete.get('last_complete'),
+                                       "last_archive": last_archive.get('last_archive'),
+                                       "log_mode": log_mode.get('log_mode'),
+                                       "fra": fra,
+                                       "has_dest": int(dest.get('n') or 0) > 0,
+                                       "autobackup_on": str(auto.get('value') or '').upper() == 'ON',
+                                   })
         except Exception as exc:
             code, msg = safe_error(exc)
             return CollectorResult(domain="backup", status="failed", collected_at=collected_at,

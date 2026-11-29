@@ -10,6 +10,20 @@ from app.services.oracle.collectors.base import CollectorContext, CollectorResul
 from app.services.oracle.connection_service import OracleConnectionService
 
 
+def _float_or_none(value: object) -> float | None:
+    """Coerce numeric-ish values to float; None/invalid stays None (anti-fabrication)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
+
+
 class LoggingCollector(OracleCollector):
     domain = "logging"  # type: ignore[assignment]
 
@@ -88,6 +102,89 @@ class LoggingCollector(OracleCollector):
                 FROM v$recovery_file_dest
             """) or {}
 
+            def qone_p(name: str, sql: str, params: dict[str, Any]):
+                try:
+                    return fetch_one(conn, sql, params)
+                except Exception as exc:
+                    code, msg = safe_error(exc)
+                    warnings.append({"metric": name, "code": code, "message": msg})
+                    return None
+
+            def qall_p(name: str, sql: str, params: dict[str, Any], max_rows: int = 100):
+                try:
+                    return fetch_all(conn, sql, params, max_rows=max_rows)
+                except Exception as exc:
+                    code, msg = safe_error(exc)
+                    warnings.append({"metric": name, "code": code, "message": msg})
+                    return []
+
+            # UNDO (KPI « Rétention UNDO » + onglet Configuration UNDO).
+            undo: dict[str, Any] | None = None
+            undo_param = qone("undo_retention", """
+                SELECT TO_NUMBER(value) AS retention_seconds
+                FROM v$parameter WHERE name = 'undo_retention'
+            """)
+            undo_ts = qone("undo_tablespace", """
+                SELECT df.tablespace_name,
+                       COUNT(*) AS file_count,
+                       ROUND(SUM(df.bytes) / 1048576, 2) AS total_mb,
+                       ROUND(SUM(DECODE(df.autoextensible, 'YES', df.maxbytes, df.bytes)) / 1048576, 2) AS max_mb,
+                       MAX(DECODE(df.autoextensible, 'YES', 1, 0)) AS autoextend
+                FROM dba_data_files df
+                JOIN dba_tablespaces ts
+                  ON ts.tablespace_name = df.tablespace_name AND ts.contents = 'UNDO'
+                GROUP BY df.tablespace_name
+            """)
+            if undo_param and undo_ts:
+                ts_name = undo_ts.get("tablespace_name")
+                params_ts = {"ts": ts_name}
+                extents = qone_p("undo_extents", """
+                    SELECT ROUND(NVL(SUM(bytes), 0) / 1048576, 2) AS used_mb
+                    FROM dba_undo_extents WHERE tablespace_name = :ts
+                """, params_ts) if ts_name else None
+                seg = qone_p("undo_segments", """
+                    SELECT COUNT(*) AS active_segments
+                    FROM dba_segments WHERE tablespace_name = :ts
+                """, params_ts) if ts_name else None
+                mgmt = qone("undo_management", """
+                    SELECT value AS management
+                    FROM v$parameter WHERE name = 'undo_management'
+                """)
+                ssold = qone("undo_ora01555_24h", """
+                    SELECT NVL(SUM(ssolderrcnt), 0) AS ssolderrcnt_24h,
+                           NVL(MAX(maxquerylen), 0) AS max_query_seconds
+                    FROM v$undostat WHERE begin_time > SYSDATE - 1
+                """)
+                sat = qone("undo_ora30036_24h", """
+                    SELECT COUNT(*) AS ora30036_24h
+                    FROM v$diag_alert_ext
+                    WHERE message_text LIKE '%ORA-30036%'
+                      AND originating_timestamp > SYSTIMESTAMP - INTERVAL '1' DAY
+                """)
+                files = qall_p("undo_files", """
+                    SELECT file_name, ROUND(bytes / 1048576, 2) AS size_mb,
+                           autoextensible, ROUND(maxbytes / 1048576, 2) AS max_mb
+                    FROM dba_data_files WHERE tablespace_name = :ts
+                """, params_ts) if ts_name else []
+                total_mb = _float_or_none(undo_ts.get("total_mb"))
+                used_mb = _float_or_none((extents or {}).get("used_mb"))
+                undo = {
+                    "retention_seconds": int(_float_or_none(undo_param.get("retention_seconds")) or 0),
+                    "tablespace": ts_name,
+                    "management": (mgmt or {}).get("management"),
+                    "file_count": int(_float_or_none(undo_ts.get("file_count")) or 0),
+                    "total_mb": total_mb,
+                    "max_mb": _float_or_none(undo_ts.get("max_mb")),
+                    "used_mb": used_mb,
+                    "used_pct": round(used_mb / total_mb * 100, 2) if total_mb and used_mb is not None else None,
+                    "autoextend": bool(_float_or_none(undo_ts.get("autoextend"))),
+                    "active_segments": int(_float_or_none((seg or {}).get("active_segments")) or 0),
+                    "ssolderrcnt_24h": int(_float_or_none((ssold or {}).get("ssolderrcnt_24h")) or 0),
+                    "max_query_seconds": int(_float_or_none((ssold or {}).get("max_query_seconds")) or 0),
+                    "ora30036_24h": int(_float_or_none((sat or {}).get("ora30036_24h")) or 0) if sat else None,
+                    "files": files or [],
+                }
+
             payload = {
                 "database": db,
                 "redo": redo,
@@ -97,6 +194,7 @@ class LoggingCollector(OracleCollector):
                 "archived_log_stats": arch_stats,
                 "switches_24h": int(switches_24h.get("switches_24h") or 0),
                 "fra": fra,
+                "undo": undo,
                 "warnings": warnings,
             }
             status = "success" if not warnings else "partial"

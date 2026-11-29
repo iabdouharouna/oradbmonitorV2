@@ -10,6 +10,8 @@ import { getLatestTargetState, collectTargetMonitoring } from '@/services/api/en
 import { useUiState } from '@/composables/useUiState'
 import type { LatestTargetState, TargetSummary } from '@/types/api'
 import { supervisionNavItems as navItems } from '@/composables/useSupervisionDetail'
+import { refreshMode } from '@/composables/useRefreshMode'
+import RefreshControls from '@/components/monitoring/RefreshControls.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -44,6 +46,38 @@ const overviewTablespaces = computed(() => overview.value?.tablespaces ?? [])
 const topTablespaces = computed(() => [...overviewTablespaces.value].sort((a,b)=>Number(b.used_pct||0)-Number(a.used_pct||0)).slice(0,2))
 const overviewSessions = computed(() => overview.value?.sessions ?? null)
 const overviewAlerts = computed(() => overview.value?.alerts ?? null)
+
+// Sessions — boîte KPI façon Deynao (mode « kpi ») ; null = vide ou non collecté.
+const sessionsKpi = computed(() => {
+  const s = overviewSessions.value
+  if (!s || !s.available) return null
+  const active = Number(s.ACTIVE ?? 0)
+  const inactive = Number(s.INACTIVE ?? 0)
+  const blocked = Number(s.blocked ?? 0)
+  const totalRaw = Number(s.total)
+  const total = Number.isFinite(totalRaw) && totalRaw > 0 ? totalRaw : active + inactive + blocked
+  if (total <= 0 && active <= 0 && inactive <= 0) return null
+  return { active, inactive, blocked, total }
+})
+
+// Alertes — boîtes de sévérité façon Deynao (textes FR verbatim du bundle).
+const alertBox = computed(() => {
+  const a = overviewAlerts.value
+  if (!a || !a.available) return null
+  const c = Number(a.critical ?? 0)
+  const w = Number(a.warning ?? 0)
+  if (c > 0) {
+    return {
+      severity: 'critical' as const,
+      message: `${c} alerte${c > 1 ? 's' : ''} critique${c > 1 ? 's' : ''} sur les dernières 24h`,
+      warning: w
+    }
+  }
+  if (w > 0) {
+    return { severity: 'warning' as const, message: `${w} avertissement${w > 1 ? 's' : ''} à surveiller`, warning: 0 }
+  }
+  return { severity: 'none' as const, message: 'Aucune alerte critique sur les dernières 24h', warning: 0 }
+})
 const exampleRows = computed(() => scoreDomains.value.slice(0,3).map((d) => ({
   name: d.name,
   score: d.score,
@@ -129,15 +163,6 @@ function openScoreDialog() {
 function goNav(item: { route?: string }) { if (item.route) router.push({ name: item.route, params: { targetId } }) }
 
 const lastCheck = computed(() => latest.value?.last_checked_at ?? target.value?.last_tested_at ?? null)
-function fmtRelative(v?: string | null) {
-  if (!v) return '—'
-  const d = new Date(v); if (Number.isNaN(d.getTime())) return String(v)
-  const sec = Math.max(1, Math.floor((Date.now() - d.getTime()) / 1000))
-  if (sec < 60) return `il y a ${sec}s`
-  const min = Math.floor(sec / 60); if (min < 60) return `il y a ${min} min`
-  const h = Math.floor(min / 60); if (h < 24) return `il y a ${h}h`
-  return d.toLocaleString()
-}
 const envLabel = computed(() => {
   const e = String(target.value?.environment ?? '').trim().toLowerCase()
   if (!e) return 'Inconnu'
@@ -236,6 +261,14 @@ onMounted(() => {
                 <h1 class="db-name">{{ target.name }}</h1>
                 <span class="db-dot">•</span>
                 <span class="env-badge">{{ envLabel }}</span>
+                <template v-if="refreshMode !== 'manual'">
+                  <span class="db-dot">•</span>
+                  <span class="live-pill"><span class="live-dot" aria-hidden="true"></span>En direct</span>
+                </template>
+                <template v-if="refreshing">
+                  <span class="db-dot">•</span>
+                  <span class="refresh-pill"><i class="pi pi-spin pi-spinner" aria-hidden="true"></i>Mise à jour...</span>
+                </template>
               </div>
             </div>
             <div class="db-top-center">
@@ -276,13 +309,7 @@ onMounted(() => {
               </div>
             </div>
             <div class="db-top-right">
-              <div class="update-block">
-                <div class="update-line"><i class="pi pi-clock"></i><span>Actualisé {{ fmtRelative(lastCheck) }}</span></div>
-                <div class="update-controls">
-                  <button type="button" class="mode-btn" disabled><span>Actualisation : Manuel</span><i class="pi pi-chevron-down"></i></button>
-                  <button type="button" class="refresh-btn" :disabled="refreshing" @click="refresh" aria-label="Actualiser"><i class="pi" :class="refreshing ? 'pi-spin pi-spinner' : 'pi-refresh'"></i></button>
-                </div>
-              </div>
+              <RefreshControls :last-check="lastCheck" :refreshing="refreshing" @refresh="refresh" />
             </div>
           </div>
           <div class="db-header-bottom">
@@ -403,23 +430,42 @@ onMounted(() => {
 
             <article class="panel bottom-card">
               <div class="panel-head"><i class="pi pi-server head-icon"></i><h2>Sessions utilisateur Oracle</h2></div>
-              <div v-if="overviewSessions" class="kv-list">
-                <div class="kv-row"><span>Total</span><strong>{{ overviewSessions.total ?? '—' }}</strong></div>
-                <div class="kv-row"><span>Actives</span><strong>{{ overviewSessions.ACTIVE ?? '—' }}</strong></div>
-                <div class="kv-row"><span>Inactives</span><strong>{{ overviewSessions.INACTIVE ?? '—' }}</strong></div>
-                <div class="kv-row"><span>Bloquées</span><strong>{{ overviewSessions.blocked ?? '—' }}</strong></div>
+              <div v-if="sessionsKpi" class="sess-kpi">
+                <div class="sess-kpi-main"><span class="sess-kpi-value">{{ sessionsKpi.active }}</span><span class="sess-kpi-total">/ {{ sessionsKpi.total }}</span></div>
+                <p class="sess-kpi-caption">{{ sessionsKpi.total }} connectée<template v-if="sessionsKpi.total !== 1">s</template></p>
+                <div class="sess-kpi-legend">
+                  <span class="item"><span class="sess-dot green" aria-hidden="true"></span>{{ sessionsKpi.active }} active<template v-if="sessionsKpi.active !== 1">s</template></span>
+                  <span v-if="sessionsKpi.blocked > 0" class="item"><span class="sess-dot red" aria-hidden="true"></span>{{ sessionsKpi.blocked }} bloquée<template v-if="sessionsKpi.blocked !== 1">s</template></span>
+                  <span class="item"><span class="sess-dot slate" aria-hidden="true"></span>{{ sessionsKpi.inactive }} inactive<template v-if="sessionsKpi.inactive !== 1">s</template></span>
+                </div>
               </div>
-              <div v-else class="empty-state"><i class="pi pi-info-circle"></i><p>Données sessions non collectées</p></div>
-              <a href="#" class="orange-link bottom-link" @click.prevent="goNav({route:'supervision-processes'})">Voir détail Processus <i class="pi pi-arrow-right"></i></a>
+              <div v-else-if="overviewSessions?.available" class="empty-state"><i class="pi pi-check-circle" aria-hidden="true"></i><p>Aucune session active détectée</p></div>
+              <div v-else class="sev-box unavailable">
+                <i class="pi pi-info-circle sev-unavail-icon" aria-hidden="true"></i>
+                <p class="sev-unavail-msg">Données sessions non collectées</p>
+              </div>
+              <a href="#" class="orange-link bottom-link" @click.prevent="goNav({route:'supervision-processus'})">Voir détail Processus <i class="pi pi-arrow-right"></i></a>
             </article>
 
             <article class="panel bottom-card">
-              <div class="panel-head"><i class="pi pi-exclamation-circle head-icon"></i><h2>Alertes critiques 24h <i class="pi pi-info-circle info-ico"></i></h2></div>
-              <div class="kv-list">
-                <div class="kv-row"><span>Période</span><strong>{{ overviewAlerts?.total ?? 0 }} alerte(s)<template v-if="overviewAlerts?.window_hours != null"> sur {{ overviewAlerts.window_hours }}h</template></strong></div>
-                <div v-if="overviewAlerts?.critical != null" class="kv-row"><span>Critiques</span><strong>{{ overviewAlerts.critical }}</strong></div>
-                <div v-if="overviewAlerts?.warning != null" class="kv-row"><span>Avertissements</span><strong>{{ overviewAlerts.warning }}</strong></div>
-                <div v-if="overviewAlerts?.info != null" class="kv-row"><span>Info</span><strong>{{ overviewAlerts.info }}</strong></div>
+              <div class="panel-head"><i class="pi pi-exclamation-circle head-icon"></i><h2>Alertes critiques 24h <i class="pi pi-info-circle info-ico" title="Scope 24h opérationnel&#10;La Vue d'ensemble surveille les dernières 24h pour un focal opérationnel. Pour une analyse multi-périodes (7j, 30j), utiliser le dashboard Alertes Oracle." aria-label="En savoir plus sur le scope 24h"></i></h2></div>
+              <div v-if="alertBox?.severity === 'critical'" class="sev-box critical">
+                <span class="sev-dot" aria-hidden="true"></span>
+                <div class="sev-body">
+                  <p class="sev-msg">{{ alertBox.message }}</p>
+                  <p v-if="alertBox.warning > 0" class="sev-sub">+ {{ alertBox.warning }} avertissement<template v-if="alertBox.warning !== 1">s</template></p>
+                </div>
+              </div>
+              <div v-else-if="alertBox?.severity === 'warning'" class="sev-box warning">
+                <span class="sev-dot" aria-hidden="true"></span>
+                <div class="sev-body">
+                  <p class="sev-msg">{{ alertBox.message }}</p>
+                </div>
+              </div>
+              <div v-else-if="alertBox" class="empty-state"><i class="pi pi-check-circle" aria-hidden="true"></i><p>{{ alertBox.message }}</p></div>
+              <div v-else class="sev-box unavailable">
+                <i class="pi pi-info-circle sev-unavail-icon" aria-hidden="true"></i>
+                <p class="sev-unavail-msg">Données alertes non collectées</p>
               </div>
               <a href="#" class="orange-link bottom-link" @click.prevent="goNav({route:'supervision-oracle-alerts'})">Voir le dashboard des alertes <i class="pi pi-arrow-right"></i></a>
             </article>
@@ -658,7 +704,7 @@ onMounted(() => {
 .hover-calc-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:.5rem;padding:.65rem .75rem;border:0;border-radius:.55rem;background:#eff6ff;color:#2563eb;font-size:.88rem;font-weight:600;cursor:pointer}
 .hover-calc-btn:hover{background:#dbeafe;color:#1d4ed8}
 .hover-foot{margin:.55rem 0 0;font-size:.72rem;color:#9ca3af;text-align:center;line-height:1.4;font-style:italic}
-.db-top-right{display:flex;justify-content:flex-end}.update-block{display:flex;flex-direction:column;align-items:flex-end;gap:.35rem}.update-line{font-size:.75rem;color:#4b5563;display:flex;align-items:center;gap:.35rem;white-space:nowrap}.update-line i{color:#9ca3af;font-size:.8rem}.update-controls{display:flex;align-items:center;gap:.4rem}.mode-btn{display:inline-flex;align-items:center;gap:.45rem;padding:.4rem .65rem;font-size:.75rem;color:#374151;background:#fff;border:1px solid #e5e7eb;border-radius:.375rem}.mode-btn i{font-size:.7rem;color:#9ca3af}.refresh-btn{width:32px;height:32px;display:grid;place-items:center;border:1px solid #e5e7eb;background:#fff;color:#6b7280;border-radius:.375rem;cursor:pointer;transition:border-color .18s ease,color .18s ease,background-color .18s ease,transform .18s ease}.refresh-btn:hover:not(:disabled){border-color:#fdba74;color:#ea580c;background:#fff7ed;transform:rotate(20deg)}.refresh-btn:active:not(:disabled){transform:rotate(45deg)}
+.db-top-right{display:flex;justify-content:flex-end}
 .db-header-bottom{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.45rem 2rem;background:#fff7ed;border-top:1px solid #ffedd5}.meta-row{display:flex;align-items:center;gap:1.25rem;font-size:.78rem;color:#374151;flex-wrap:wrap}.meta-item{display:inline-flex;align-items:center;gap:.35rem}.meta-label{color:#6b7280}.meta-row strong{font-weight:600;color:#111827}.meta-sep{color:#fdba74}.meta-ico{color:#9ca3af;font-size:.78rem}.pdf-btn{display:inline-flex;align-items:center;gap:.45rem;padding:.4rem .8rem;font-size:.78rem;font-weight:500;color:#c2410c;background:#fff;border:1px solid #fdba74;border-radius:.375rem;cursor:not-allowed}
 
 .detail-content{padding:1rem 1.5rem 1.5rem}
@@ -672,11 +718,12 @@ onMounted(() => {
 .mt{margin-top:.85rem}
 
 /* Executive */
-.exec-panel{margin-bottom:1rem;overflow:hidden;border-left:4px solid #f97316}
+.exec-panel{margin-bottom:1rem;overflow:hidden;border-left:4px solid #f97316;transition:border-color .22s ease, box-shadow .22s ease, transform .22s ease}
+.exec-panel:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
 .exec-head{background:#fff}
 .exec-head h2{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#64748b}
 .exec-content{padding:1.25rem;display:flex;flex-direction:column;gap:1rem}
-.posture-card{display:flex;gap:1rem;padding:1rem;background:#fff7ed;border:1px solid #fed7aa;border-radius:.5rem}
+.posture-card{display:flex;gap:1rem;padding:1rem;background:#fff7ed;border:1px solid #fed7aa;border-radius:.5rem;transition:border-color .22s ease, box-shadow .22s ease, transform .22s ease}
 .posture-icon{width:48px;height:48px;border-radius:999px;background:#ffedd5;color:#c2410c;display:grid;place-items:center;flex-shrink:0;font-size:1.35rem}
 .posture-body{min-width:0;flex:1}
 .posture-top{display:flex;align-items:baseline;gap:.75rem;flex-wrap:wrap;margin-bottom:.35rem}
@@ -749,7 +796,7 @@ onMounted(() => {
 /* Bottom */
 .bottom-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-bottom:1rem}
 .bottom-card{display:flex;flex-direction:column;transition:box-shadow .22s ease, transform .22s ease, border-color .22s ease}
-.bottom-card:hover{box-shadow:0 8px 22px rgba(15,23,42,.05);border-color:#e2e8f0}
+.bottom-card:hover{box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);border-color:#fdba74;transform:translateY(-2px)}
 .bottom-card .panel-head h2{font-size:.92rem;display:flex;align-items:center;gap:.35rem}
 .info-ico{color:#94a3b8;font-size:.75rem}
 .ts-item{padding:1rem 1.25rem;border-bottom:1px solid #f1f5f9;transition:background-color .18s ease}
@@ -764,15 +811,38 @@ onMounted(() => {
 .ts-note{margin-top:.45rem;font-size:.76rem;color:#64748b;display:flex;align-items:center;gap:.35rem}
 .ts-note i{font-size:.72rem;color:#94a3b8}
 .ts-meta{font-size:.72rem;color:#94a3b8;margin-top:.15rem}
-.kv-list{display:flex;flex-direction:column;gap:.55rem;margin:.25rem 0 .75rem}.kv-row{display:flex;justify-content:space-between;gap:1rem;font-size:.88rem;color:#374151;padding:.45rem 0;border-bottom:1px solid #f3f4f6}.kv-row strong{color:#111827}
+/* Sessions — boîte KPI façon Deynao (slate-50). */
+.sess-kpi{margin:.75rem 1.25rem 0;padding:.75rem;background:#f8fafc;border:1px solid #f1f5f9;border-radius:.5rem}
+.sess-kpi-main{display:flex;align-items:baseline;gap:.5rem}
+.sess-kpi-value{font-size:1.5rem;font-weight:700;color:#1e293b;font-variant-numeric:tabular-nums;line-height:1.1}
+.sess-kpi-total{font-size:.875rem;color:#64748b;font-variant-numeric:tabular-nums}
+.sess-kpi-caption{margin:.25rem 0 0;font-size:.75rem;color:#64748b}
+.sess-kpi-legend{display:flex;align-items:center;flex-wrap:wrap;column-gap:.75rem;row-gap:.25rem;margin-top:.5rem;font-size:.75rem}
+.sess-kpi-legend .item{display:inline-flex;align-items:center;gap:.375rem;color:#334155}
+.sess-dot{width:.375rem;height:.375rem;border-radius:999px;flex-shrink:0}
+.sess-dot.green{background:#22c55e}.sess-dot.slate{background:#94a3b8}.sess-dot.red{background:#ef4444}
+/* Alertes — boîtes de sévérité façon Deynao. */
+.sev-box{display:flex;align-items:flex-start;gap:.5rem;margin:.75rem 1.25rem;padding:.75rem;border-radius:.5rem}
+.sev-box.critical{background:#fef2f2;border:1px solid #fecaca}
+.sev-box.warning{background:#fefce8;border:1px solid #fef08a}
+.sev-box.unavailable{background:#f8fafc;border:1px solid #e2e8f0}
+.sev-dot{width:.5rem;height:.5rem;border-radius:999px;margin-top:.375rem;flex-shrink:0}
+.sev-box.critical .sev-dot{background:#ef4444}
+.sev-box.warning .sev-dot{background:#eab308}
+.sev-body{flex:1;min-width:0}
+.sev-msg{margin:0;font-size:.875rem;font-weight:600;line-height:1.35}
+.sev-box.critical .sev-msg{color:#b91c1c}
+.sev-box.warning .sev-msg{color:#a16207}
+.sev-sub{margin:.25rem 0 0;font-size:.75rem;color:#475569}
+.sev-unavail-icon{color:#94a3b8;font-size:1rem;margin-top:.125rem;flex-shrink:0}
+.sev-unavail-msg{margin:0;font-size:.875rem;color:#475569;line-height:1.4}
 .empty-state{padding:2.5rem 1.25rem;text-align:center;color:#64748b;flex:1}
 .empty-state i{font-size:2.2rem;color:#22c55e;display:block;margin-bottom:.75rem;transition:transform .22s ease}
 .bottom-card:hover .empty-state i{transform:scale(1.05)}
 .empty-state p{margin:0;font-size:.88rem}
-.bottom-link{padding:1rem 1.25rem;border-top:1px solid #f1f5f9;margin-top:auto}
+.bottom-link{display:flex;justify-content:center;align-items:center;gap:.25rem;width:100%;padding:.75rem 1.25rem;margin-top:auto;border-top:1px solid #f1f5f9;font-size:.75rem;font-weight:500}
 
-.help-panel{padding:1rem 1.25rem;margin-bottom:1rem;transition:box-shadow .22s ease,border-color .22s ease}
-.help-panel:hover{border-color:#fed7aa;box-shadow:0 6px 18px rgba(249,115,22,.05)}
+.help-panel{padding:1rem 1.25rem;margin-bottom:1rem;transition:box-shadow .22s ease,border-color .22s ease}.help-panel:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
 .help-head{display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:24px}
 .help-toggle{display:inline-flex;align-items:center;gap:.5rem;padding:0;border:0;background:transparent;color:#334155;font-size:.92rem;font-weight:600;cursor:pointer;transition:color .18s ease}
 .help-toggle:hover{color:#ea580c}
@@ -898,7 +968,7 @@ onMounted(() => {
 
 @media (max-width:1400px){.domains-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.kpi-grid{grid-template-columns:1fr}}
 @media (max-width:1100px){.bottom-grid{grid-template-columns:1fr}.attention-grid{grid-template-columns:1fr;gap:1.25rem}}
-@media (max-width:1023px){.detail-layout{grid-template-columns:1fr}.detail-sidebar{position:static;height:auto;max-height:70vh}.db-header-top{grid-template-columns:1fr;justify-items:start}.db-top-center,.db-top-right{justify-content:flex-start}.update-block{align-items:flex-start}}
+@media (max-width:1023px){.detail-layout{grid-template-columns:1fr}.detail-sidebar{position:static;height:auto;max-height:70vh}.db-header-top{grid-template-columns:1fr;justify-items:start}.db-top-center,.db-top-right{justify-content:flex-start}}
 @media (max-width:760px){.domains-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.db-header-top,.db-header-bottom,.detail-content{padding-left:1rem;padding-right:1rem}.score-hover-card{left:auto;right:0;margin-left:0;width:min(320px,calc(100vw - 2rem))}.score-hover-card::before{left:auto;right:2rem}}
 @media (max-width:640px){.score-modal-head{padding:1rem}.score-modal-head h2{font-size:1.2rem}.score-tabs,.score-modal-body,.score-modal-foot{padding-left:1rem;padding-right:1rem}.scale-row{grid-template-columns:64px 72px 1fr;font-size:.76rem}.domains-eval-row{grid-template-columns:1fr 60px 56px}}
 @media (max-width:520px){.domains-grid{grid-template-columns:1fr}.db-name{font-size:1.4rem}}

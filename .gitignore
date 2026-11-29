@@ -69,3 +69,6 @@ pyinstaller-build/
 
 # pip artifact
 =2.0
+
+# Exported reports (generated artifacts)
+exports/

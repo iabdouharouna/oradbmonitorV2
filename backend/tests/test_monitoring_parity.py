@@ -18,6 +18,7 @@ from app.services.monitoring.parity import (
     VIEW_WEIGHTS,
     DomainScore,
     _attention_points,  # Direct test: no public scorer caps a view at >=80.
+    _effective_sga_target,
     build_overview_state,
     build_performance_state,
     compute_global_health,
@@ -88,7 +89,16 @@ def _sample_latest_by_domain() -> dict[str, object]:
                 "active_sessions": 92,
                 "inactive_sessions": 0,
                 "blocked_sessions": 0,
-            }
+                "max_processes": 200,
+                "pga_aggregate_target": 536870912,
+                "pga_aggregate_limit": 2147483648,
+            },
+            # Deynao processes barème: 5/5 essentiels → 40, slots 97/200 → 30,
+            # PGA ~50/512 MB → 30 → score 100 (as published by Deynao).
+            "background_processes": [
+                {"name": name, "pid": i + 1, "program": "oracle", "pga_used_mb": 10.0}
+                for i, name in enumerate(["PMON", "SMON", "LGWR", "DBW0", "CKPT"])
+            ],
         }),
         "capacity": snapshot({
             "tablespaces": [
@@ -105,20 +115,32 @@ def _sample_latest_by_domain() -> dict[str, object]:
             ]
         }),
         "logging": snapshot({
+            # Deynao published journalisation score75: UNDO retention15min →35,
+            # ARCHIVELOG sans destination FRA →20, REDO3 groupes non multiplexés →20.
             "database": {"log_mode": "ARCHIVELOG"},
             "redo": [{"members": 1} for _ in range(3)],
+            "undo": {"retention_seconds": 900, "used_pct": 0.0, "autoextend": True},
             "warnings": [],
         }),
         "alerts": snapshot({
+            # Barème Deynao:1 épisode critique →15, volume6→0, diversité2→0 =85.
             "window_hours": 24,
-            "alerts": [{"message_level": 16} for _ in range(6)],
+            "alerts": (
+                [{"message_level": 1, "message_text": "ORA-00600"} for _ in range(2)]
+                + [{"message_level": 16, "message_text": "bruit"} for _ in range(4)]
+            ),
         }),
         "storage": snapshot({
             "datafiles": [{} for _ in range(2)],
             "redo_logs": [{"members": 1} for _ in range(3)],
             "controlfiles": [{} for _ in range(2)],
         }),
-        "backup": snapshot({"jobs": [], "last_success": None}),
+        "backup": snapshot({
+            # Barème Deynao: RTO0 (aucune) + ARCH0 (NOARCH) + RPO20 (neutralisé)
+            # + FRA cfg0 + AUTOBACKUP0 + espace13 (non configurée) =33 (<40: cap).
+            "jobs": [], "last_success": None, "last_complete": None, "last_archive": None,
+            "log_mode": "NOARCHIVELOG", "fra": {}, "has_dest": False, "autobackup_on": False,
+        }),
         "recommendations": snapshot({
             "findings": [{"type": "INFORMATION"} for _ in range(50)]
         }),
@@ -134,16 +156,38 @@ def _sample_latest_by_domain() -> dict[str, object]:
             "warnings": [],
         }),
         "licenses": snapshot({
+            # Indice Deynao: options0→35 + packs NONE→25 + usage0→25 + couverture7→15 =100.
             "features": [{} for _ in range(38)],
             "options": [{} for _ in range(90)],
+            "summary": {"management_pack_access": "NONE", "coverage_sources": 7},
         }),
-        "objects": snapshot({"invalid_objects": [{}]}),
-        "locks": snapshot({"summary": {"blocking_locks": 0}, "blocked_sessions": []}),
+        "objects": snapshot({
+            # Deynao barème: tables0%→30 + index1 UNUSABLE→20 +1 invalid→20 + stats0%→15 =85.
+            "invalid_objects": [{}],
+            "tables_stats": {"total": 100, "no_stats": 0},
+            "indexes_status": {"unusable": 1, "invalid": 0},
+            "stats_obsolete": {"total": 100, "obsolete": 0},
+        }),
+        "locks": snapshot({
+            # Deynao barème:0 blocage→40 +0 attente→30 +0 deadlock→30 =100.
+            "summary": {"blocking_locks": 0},
+            "blocked_sessions": [],
+            "lock_waits": [],
+            "deadlocks_total": 0,
+            "uptime_s": 3600,
+        }),
         "jobs": snapshot({"summary": {
-            "total_jobs": 0, "enabled_jobs": 0, "running_jobs": 0,
+            # Deynao barème:0 échec/0 BROKEN →55 + planifiés0 retard →45 =100.
+            "total_jobs": 10, "enabled_jobs": 5, "running_jobs": 0,
             "broken_jobs": 0, "failed_jobs": 0,
+            "scheduled_jobs": 5, "late_jobs": 0,
         }}),
-        "waits": snapshot({"wait_classes": [{"time_waited_s": 4.25}]}),
+        "waits": snapshot({
+            # Deynao barème: I/O0.02ms →40 + sessions0 →30 + classes0% →30 =100.
+            "wait_classes": [{"time_waited_s": 4.25}],
+            "io_latency_ms": 0.02,
+            "current_waits": [],
+        }),
         "security": snapshot({
             "users": [
                 {"account_status": "OPEN", "authentication_type": "PASSWORD"}
@@ -168,13 +212,25 @@ def _attention_latest_by_domain() -> dict[str, object]:
 
     latest = _sample_latest_by_domain()
     latest["locks"] = snapshot({
-        "summary": {"blocking_locks": 3}, "blocked_sessions": [],
+        # Deynao barème:0 blocage→40 +0 attente→30, deadlocks non mesurés
+        # (snapshot sans v$sysstat) →70, bande surveillance60-80 du test.
+        "summary": {"blocking_locks": 0},
+        "blocked_sessions": [],
+        "lock_waits": [],
     })  # score 70
     latest["jobs"] = snapshot({
-        "summary": {"failed_jobs": 5, "broken_jobs": 0, "running_jobs": 0},
-    })  # score 50
+        # Deynao barème:10/100 en échec (10%) →25 + actifs non planifiés →20 =45.
+        "summary": {"total_jobs": 100, "enabled_jobs": 10, "failed_jobs": 10,
+                    "broken_jobs": 0, "running_jobs": 0,
+                    "scheduled_jobs": 0, "late_jobs": 0},
+    })  # score 45
     latest["waits"] = snapshot({
-        "wait_classes": [{"time_waited_s": 2700}],
+        # Deynao barème: I/O0.02ms →40 + classes part20% (15-30%) →15 =55.
+        "wait_classes": [
+            {"wait_class": "Concurrency", "time_waited_s": 200.0},
+            {"wait_class": "CPU", "time_waited_s": 800.0},
+        ],
+        "io_latency_ms": 0.02,
     })  # score 55
     latest["alerts"] = snapshot({
         "window_hours": 24,
@@ -343,7 +399,7 @@ def test_compute_global_health_caps_verdict_when_backup_score_is_critical():
         "files": 85,
         "processes": 100,
         "alerts": 85,
-        "licensing": 42,
+        "licensing": 100,  # indice Deynao:35+25+25+15
     }
     scores = {
         view: _available_score(
@@ -423,8 +479,8 @@ def test_build_overview_state_maps_real_collector_payloads_to_deynao_shape():
 
     scores = {item["view"]: item["score"] for item in health["breakdown"]}
     assert scores == {
-        "capacity": 100,
-        "backups": 36,
+        "capacity": 99,  # Deynao formula: 100 − Σ(size × base × type) = 98.81 → 99
+        "backups": 33,  # barème Deynao: RTO0+ARCH0+RPO20+cfg0+auto0+espace13=33
         "performance": 76,
         "security": 65,
         "journalisation": 75,
@@ -435,7 +491,7 @@ def test_build_overview_state_maps_real_collector_payloads_to_deynao_shape():
         "files": 85,
         "processes": 100,
         "alerts": 85,
-        "licensing": 42,
+        "licensing": 100,  # indice Deynao:35+25+25+15 (weight0)
     }
 
     instance = state["instance"]
@@ -454,9 +510,9 @@ def test_build_overview_state_maps_real_collector_payloads_to_deynao_shape():
     assert state["tablespaces"][0]["autoextend"] is True
 
     assert state["alerts"]["total"] == 6
-    assert state["alerts"]["critical"] == 0
+    assert state["alerts"]["critical"] == 2  # fixture:2 épisodes ORA-00600 (level1)
     assert state["alerts"]["warning"] == 0
-    assert state["alerts"]["info"] == 6
+    assert state["alerts"]["info"] == 4  # fixture:4 alertes de bruit (level16)
 
     assert len(state["domain_cards"]) == 14
     assert state["executive"]["posture"] == "Attention"
@@ -483,8 +539,8 @@ def test_executive_attention_points_are_capped_at_three_worst_first():
     # Assert
     points = state["executive"]["attention_points"]
     assert [(point["view"], point["score"]) for point in points] == [
-        ("backups", 36),
-        ("jobs", 50),
+        ("backups", 33),
+        ("jobs", 45),
         ("waits", 55),
     ]
     assert len(state["executive"]["recommended_actions"]) == 3
@@ -533,8 +589,9 @@ def test_action_plan_uses_deynao_40_60_80_bands():
     assert state["executive"]["action_plan"] == {
         "immediate": 1,
         "priority": 2,
-        "surveillance": 5,
-        "optimization": 4,
+        # alerts85→100 (barème Deynao, weight0) migre un item surveillance→optimization.
+        "surveillance": 4,
+        "optimization": 5,
         "total": 12,
     }
 
@@ -543,12 +600,33 @@ def test_score_domain_accepts_collector_aliases_and_rejects_missing_payload():
     """Collector domain names dispatch to their Deynao view scorers safely."""
     # Arrange
     cases = [
-        ("backup", {"jobs": [], "last_success": None}, 36),
-        ("logging", {"database": {"log_mode": "ARCHIVELOG"},
-                     "redo": [{"members": 2}] * 3}, 100),
+        ("backup", {
+            "jobs": [], "last_success": None, "last_complete": None, "last_archive": None,
+            "log_mode": "NOARCHIVELOG", "fra": {}, "has_dest": False, "autobackup_on": False,
+        }, 33),
+        ("logging", {
+            "database": {"log_mode": "ARCHIVELOG"},
+            "redo": [{"members": 2, "size_mb": 200.0} for _ in range(3)],
+            "fra": {"name": "FRA", "limit_gb": 100.0, "used_pct": 10.0},
+            "switches_24h": 2,
+            "undo": {"retention_seconds": 1800, "used_pct": 10.0, "autoextend": True},
+        }, 100),
         ("storage", {"redo_logs": [{"members": 2}], "controlfiles": [{}]}, 100),
-        ("sessions", {"summary": {"blocked_sessions": 0}}, 100),
-        ("licenses", {"features": [], "options": []}, 0),
+        ("sessions", {
+            "summary": {
+                "blocked_sessions": 0,
+                "total_sessions": 0,
+                "max_processes": 200,
+                "pga_aggregate_target": 536870912,
+                "pga_aggregate_limit": 2147483648,
+            },
+            "background_processes": [
+                {"name": name, "pid": i + 1, "program": "oracle", "pga_used_mb": 1.5}
+                for i, name in enumerate(["PMON", "SMON", "LGWR", "DBW0", "CKPT"])
+            ],
+        }, 100),
+        ("licenses", {"features": [], "options": []}, 85),  #35+25+25+0 (couverture absente→0)
+            ("licenses", {"features": [], "options": [], "summary": {"management_pack_access": "NONE", "coverage_sources": 7}}, 100),
     ]
 
     # Act
@@ -563,9 +641,19 @@ def test_score_domain_accepts_collector_aliases_and_rejects_missing_payload():
 
 def test_score_domain_forwards_now_to_backup_scoring():
     """The caller's clock reaches backup scoring through both view aliases."""
-    # Arrange: 13h before ``now`` is fresh under the supplied clock but stale
-    # under the real 2026 clock, so this proves ``now`` is actually forwarded.
-    payload = {"jobs": [], "last_success": "2020-01-01T23:00:00Z"}
+    # Arrange: last_complete/last_archive13h/6h before ``now`` are fresh under
+    # the supplied clock (RTO30 + RPO20) but stale under the real 2026 clock
+    # (RTO4), so the asserted100 proves ``now`` is actually forwarded.
+    payload = {
+        "jobs": [],
+        "last_success": "2020-01-01T23:00:00Z",
+        "last_complete": "2020-01-01T23:00:00Z",
+        "last_archive": "2020-01-02T06:00:00Z",
+        "log_mode": "ARCHIVELOG",
+        "fra": {"name": "FRA", "limit_mb": 100.0, "used_pct": 10.0},
+        "has_dest": True,
+        "autobackup_on": True,
+    }
     now = datetime(2020, 1, 2, 12, tzinfo=timezone.utc)
 
     # Act
@@ -594,7 +682,14 @@ def _performance_latest_by_domain() -> dict[str, object]:
                 "used_pct": 95.17,
                 "target_mb": 0,
                 "max_mb": 1536.0,
+                "memory_target_mb": 0,
             },
+            "sga_components": [
+                {"component": "DEFAULT buffer cache", "size_mb": 704.0},
+                {"component": "shared pool", "size_mb": 448.0},
+                {"component": "large pool", "size_mb": 288.0},
+                {"component": "Shared IO Pool", "size_mb": 64.0},
+            ],
             "pga": {
                 "allocated_mb": 10.0146484375,
                 "in_use_mb": 8.482421875,
@@ -614,6 +709,20 @@ def _performance_latest_by_domain() -> dict[str, object]:
                 "db_wait_ratio_pct": 98.11,
             },
             "workarea": {"optimal": 20175, "onepass": 0, "multipass": 0},
+            "io_counters": {
+                "logical_reads": 7269905,
+                "physical_reads": 523103,
+                "physical_writes": 8800,
+            },
+            "library_cache": {"pins": 1834838, "hits": 1686043, "reloads": 31157},
+            "top_segments": [{
+                "owner": "AUDSYS",
+                "object_name": "AUD$UNIFIED",
+                "object_type": "TABLE PARTITION",
+                "tablespace_name": "SYSAUX",
+                "reads": 2200,
+                "writes": 11900,
+            }],
             "sysmetric": [
                 {"metric_name": "Host CPU Utilization (%)", "value": 0},
                 {"metric_name": "Average Active Sessions", "value": 0},
@@ -636,6 +745,16 @@ def _performance_latest_by_domain() -> dict[str, object]:
                 "wait_class": "Network",
                 "seconds_in_wait": 5,
                 "sql_id": "abc123",
+            }],
+            "top_cpu_sessions": [{
+                "sid": 7,
+                "serial#": 42,
+                "username": "DBSNMP",
+                "program": "sqlplus",
+                "status": "ACTIVE",
+                "cpu_seconds": 12.5,
+                "wait_class": "CPU",
+                "event": "ON CPU",
             }],
             "activity": {"user_commits": 100, "user_rollbacks": 2},
             "warnings": [],
@@ -690,7 +809,36 @@ def test_build_performance_state_maps_sga_and_pga_from_collector_payload():
     # Assert
     memory = state["memory"]
     assert memory["data_available"] is True
-    assert memory["components"] == []
+    assert memory["components"] == [
+        {
+            "name": "DEFAULT buffer cache",
+            "size_mb": 704.0,
+            "size_formatted": "704.0 MB",
+            "resizeable": True,
+            "is_dynamic": True,
+        },
+        {
+            "name": "shared pool",
+            "size_mb": 448.0,
+            "size_formatted": "448.0 MB",
+            "resizeable": True,
+            "is_dynamic": True,
+        },
+        {
+            "name": "large pool",
+            "size_mb": 288.0,
+            "size_formatted": "288.0 MB",
+            "resizeable": True,
+            "is_dynamic": True,
+        },
+        {
+            "name": "Shared IO Pool",
+            "size_mb": 64.0,
+            "size_formatted": "64.0 MB",
+            "resizeable": True,
+            "is_dynamic": True,
+        },
+    ]
 
     sga = memory["sga"]
     assert sga["current_mb"] == 1529.12
@@ -704,6 +852,13 @@ def test_build_performance_state_maps_sga_and_pga_from_collector_payload():
     assert sga["summary_text"] == "1.4 GB / 1.5 GB (Libre: 73.8 MB)"
     assert sga["usage_label"] == "Occupation: 95.17% • Libre: 4.83%"
     assert sga["max_formatted"]["formatted"] == "1.5 GB"
+    # Deynao parity: target/memory_target/effective/max are distinct fields.
+    assert sga["target_mb"] == 0
+    assert sga["target_formatted"]["formatted"] == "0.0 MB"
+    assert sga["memory_target_mb"] == 0
+    assert sga["effective_target_mb"] == 0
+    assert sga["effective_target_formatted"]["formatted"] == "0.0 MB"
+    assert sga["max_mb"] == 1536.0
     assert sga["alert_level"] == "critical"
     assert sga["warning"] is True
     assert sga["data_available"] is True
@@ -766,12 +921,29 @@ def test_build_performance_state_maps_sessions_cpu_io_cache_and_metrics():
     ]
     assert cpu["wait_classes"]["data_available"] is True
     assert cpu["top_sessions"]["data_available"] is True
+    top_session = cpu["top_sessions"]["sessions"][0]
+    assert top_session["sid"] == 7
+    assert top_session["serial"] == 42
+    assert top_session["username"] == "DBSNMP"
+    assert top_session["status"] == "ACTIVE"
+    assert top_session["cpu_seconds"] == 12.5
+    assert top_session["event"] == "ON CPU"
 
     io = state["io"]
     assert io["data_available"] is True
     assert io["stats"]["cache_hit_ratio"] == 95.79
-    assert io["stats"]["physical_reads"] is None
-    assert io["top_segments"] == []
+    assert io["stats"]["physical_reads"] == 523103
+    assert io["stats"]["physical_writes"] == 8800
+    assert io["stats"]["logical_reads"] == 7269905
+    assert io["top_segments"] == [{
+        "owner": "AUDSYS",
+        "object_name": "AUD$UNIFIED",
+        "object_type": "TABLE PARTITION",
+        "tablespace": "SYSAUX",
+        "reads": 2200,
+        "writes": 11900,
+        "total_io": 14100,
+    }]
 
     cache = state["cache"]
     assert cache["data_available"] is True
@@ -779,7 +951,11 @@ def test_build_performance_state_maps_sessions_cpu_io_cache_and_metrics():
     assert cache["buffer_cache"]["status"] == "excellent"
     assert cache["library_cache"]["hit_ratio"] == 93.76
     assert cache["library_cache"]["status"] == "good"
-    assert cache["library_cache"]["pins"] is None
+    assert cache["library_cache"]["pins"] == 1834838
+    assert cache["library_cache"]["hits"] == 1686043
+    assert cache["library_cache"]["reloads"] == 31157
+    assert cache["buffer_cache"]["logical_reads"] == 7269905
+    assert cache["buffer_cache"]["physical_reads"] == 523103
 
     metrics = state["performance_metrics"]
     assert metrics["data_available"] is True
@@ -803,6 +979,23 @@ def test_build_performance_state_maps_sessions_cpu_io_cache_and_metrics():
     assert recommendation["sql_script"] is not None
     assert "-- Requêtes avec hard parsing excessif" in recommendation["sql_script"]
     assert len(state["recommendations"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("target", "memory_target", "expected"),
+    [
+        (None, None, None),       # nothing collected
+        (0, 0, 0),                # both zero stays zero (Deynao parity)
+        (0, 4096, 4096),          # AMM: memory_target wins
+        (2048, 0, 2048),          # ASMM: sga_target wins
+        (2048, 4096, 2048),       # ASMM wins over AMM
+        (None, 4096, 4096),       # AMM only
+        (2048, None, 2048),       # ASMM only
+    ],
+)
+def test_effective_sga_target_resolution(target, memory_target, expected):
+    """ASMM wins over AMM; zero stays zero; missing stays missing."""
+    assert _effective_sga_target(target, memory_target) == expected
 
 
 def test_build_performance_state_scores_barème_with_real_subscores():
@@ -1114,7 +1307,54 @@ def test_performance_advanced_metrics_falls_back_to_cumulative_db_time():
     advanced = state["cpu"]["advanced_metrics"]
     assert advanced["aas"] == 2.0
     assert advanced["cpu_count"] == 2
-    assert advanced["aas_ratio"] == 100.0
+    assert advanced["aas_ratio"] == 1.0  # decimal ratio (Deynao parity), not percent
     assert advanced["db_time_per_sec"] == 2.0
     assert advanced["uptime_seconds"] == 1800
     assert advanced["data_available"] is True
+
+
+def test_cpu_usage_per_sec_and_response_time_come_from_sysmetric():
+    """CPU Usage Per Sec and SQL Service Response Time feed usage (ms)."""
+    # Arrange
+    latest_by_domain = _performance_latest_by_domain()
+    payload = latest_by_domain["performance"]["payload"]
+    payload["sysmetric"] = [
+        {"metric_name": "Host CPU Utilization (%)", "value": 5.0},
+        {"metric_name": "CPU Usage Per Sec", "value": 0.42},
+        {"metric_name": "SQL Service Response Time", "value": 0.015},
+    ]
+    now = datetime(2026, 11, 24, 8, 31, tzinfo=timezone.utc)
+
+    # Act
+    state = build_performance_state(latest_by_domain, now=now)
+
+    # Assert
+    usage = state["cpu"]["usage"]
+    assert usage["cpu_usage_per_sec"] == 0.42
+    assert usage["response_time_ms"] == 15.0
+    assert usage["host_cpu_pct"] == 5.0
+
+
+def test_wait_class_breakdown_keeps_top_six_with_one_decimal_shares():
+    """Deynao keeps six classes; shares are one-decimal against the full total."""
+    # Arrange: 8 classes, sorted by time desc as the collector returns them.
+    classes = [
+        {"wait_class": f"C{i}", "time_waited_s": value, "total_waits": 1}
+        for i, value in enumerate([40.0, 30.0, 10.0, 8.0, 5.0, 3.0, 2.0, 2.0])
+    ]
+    latest_by_domain = _performance_latest_by_domain()
+    latest_by_domain["waits"]["payload"] = {"wait_classes": classes}
+    now = datetime(2026, 11, 24, 8, 31, tzinfo=timezone.utc)
+
+    # Act
+    state = build_performance_state(latest_by_domain, now=now)
+
+    # Assert
+    wait_classes = state["cpu"]["wait_classes"]
+    assert wait_classes["total_wait_time_sec"] == 100.0  # full total, pre-cut
+    assert [row["class"] for row in wait_classes["breakdown"]] == [
+        "C0", "C1", "C2", "C3", "C4", "C5"
+    ]
+    assert [row["pct"] for row in wait_classes["breakdown"]] == [
+        40.0, 30.0, 10.0, 8.0, 5.0, 3.0
+    ]

@@ -100,6 +100,20 @@ class PerformanceCollector(OracleCollector):
                 SELECT ROUND(SUM(bytes) / 1024 / 1024, 2) AS free_mb
                 FROM v$sgastat WHERE name = 'free memory'
             """) or {}
+            sga_params = qone("sga_params", """
+                SELECT
+                    MAX(CASE WHEN name = 'sga_target' THEN ROUND(TO_NUMBER(value) / 1024 / 1024, 2) END) AS target_mb,
+                    MAX(CASE WHEN name = 'sga_max_size' THEN ROUND(TO_NUMBER(value) / 1024 / 1024, 2) END) AS max_mb,
+                    MAX(CASE WHEN name = 'memory_target' THEN ROUND(TO_NUMBER(value) / 1024 / 1024, 2) END) AS memory_target_mb
+                FROM v$parameter
+                WHERE name IN ('sga_target', 'sga_max_size', 'memory_target')
+            """) or {}
+            sga_components = qall("sga_components", """
+                SELECT component, ROUND(current_size / 1024 / 1024, 2) AS size_mb
+                FROM v$sga_dynamic_components
+                WHERE current_size > 0
+                ORDER BY current_size DESC
+            """, max_rows=30)
             pga = qone("pga", """
                 SELECT
                     MAX(CASE WHEN name = 'aggregate PGA target parameter' THEN ROUND(value / 1024 / 1024, 2) END) AS target_mb,
@@ -164,6 +178,7 @@ class PerformanceCollector(OracleCollector):
             sysstat = qone("sysstat", """
                 SELECT
                     SUM(CASE WHEN name = 'physical reads' THEN value ELSE 0 END) AS physical_reads,
+                    SUM(CASE WHEN name = 'physical writes' THEN value ELSE 0 END) AS physical_writes,
                     SUM(CASE WHEN name IN ('db block gets', 'consistent gets') THEN value ELSE 0 END) AS logical_reads,
                     SUM(CASE WHEN name = 'parse count (total)' THEN value ELSE 0 END) AS parse_total,
                     SUM(CASE WHEN name = 'parse count (hard)' THEN value ELSE 0 END) AS parse_hard,
@@ -173,10 +188,28 @@ class PerformanceCollector(OracleCollector):
                 FROM v$sysstat
                 WHERE name IN (
                     'physical reads', 'physical reads direct', 'physical reads direct temporary tablespace',
-                    'db block gets', 'consistent gets', 'parse count (total)', 'parse count (hard)',
+                    'physical writes', 'db block gets', 'consistent gets', 'parse count (total)', 'parse count (hard)',
                     'execute count', 'user commits', 'user rollbacks'
                 )
             """) or {}
+
+            top_segments = qall("top_segments", """
+                SELECT * FROM (
+                    SELECT owner,
+                           object_name,
+                           object_type,
+                           tablespace_name,
+                           SUM(CASE WHEN statistic_name = 'physical reads' THEN value ELSE 0 END) AS reads,
+                           SUM(CASE WHEN statistic_name = 'physical writes' THEN value ELSE 0 END) AS writes
+                    FROM v$segment_statistics
+                    WHERE statistic_name IN ('physical reads', 'physical writes')
+                      AND value > 0
+                      AND owner NOT IN ('SYS', 'SYSTEM', 'MDSYS', 'XDB', 'CTXSYS', 'WMSYS', 'DBSNMP', 'OUTLN', 'APPQOSSYS', 'ORDDATA', 'ORDSYS')
+                    GROUP BY owner, object_name, object_type, tablespace_name
+                    HAVING SUM(value) > 1000
+                    ORDER BY SUM(value) DESC
+                ) WHERE ROWNUM <= 10
+            """, max_rows=10)
 
             workarea = qone("workarea", """
                 SELECT
@@ -209,9 +242,31 @@ class PerformanceCollector(OracleCollector):
                        parsing_schema_name
                 FROM v$sql
                 WHERE executions > 0 AND cpu_time > 0
+                  AND parsing_schema_name NOT IN ('SYS', 'SYSTEM')
                 ORDER BY cpu_time DESC
-                FETCH FIRST 20 ROWS ONLY
-            """, max_rows=20)
+                FETCH FIRST 5 ROWS ONLY
+            """, max_rows=5)
+
+            top_cpu_sessions = qall("top_cpu_sessions", """
+                SELECT * FROM (
+                    SELECT
+                        s.sid,
+                        s.serial#,
+                        NVL(s.username, 'SYS') AS username,
+                        s.program,
+                        s.status,
+                        ROUND(st.value / 100, 2) AS cpu_seconds,
+                        s.wait_class,
+                        s.event
+                    FROM v$session s
+                    JOIN v$sesstat st ON s.sid = st.sid
+                    JOIN v$statname sn ON st.statistic# = sn.statistic#
+                    WHERE sn.name = 'CPU used by this session'
+                      AND s.type = 'USER'
+                      AND st.value > 0
+                    ORDER BY st.value DESC
+                ) WHERE ROWNUM <= 5
+            """, max_rows=5)
 
             active_sessions = qall("active_sessions", """
                 SELECT sid, serial#, username, program, event, wait_class, seconds_in_wait, sql_id
@@ -227,7 +282,7 @@ class PerformanceCollector(OracleCollector):
                 WHERE metric_name IN (
                     'Host CPU Utilization (%)', 'Database CPU Time Ratio', 'Database Wait Time Ratio',
                     'Executions Per Sec', 'User Transaction Per Sec', 'SQL Service Response Time',
-                    'Average Active Sessions'
+                    'Average Active Sessions', 'CPU Usage Per Sec'
                 )
                 ORDER BY group_id, metric_name
             """, max_rows=80)
@@ -314,7 +369,11 @@ class PerformanceCollector(OracleCollector):
                 "sga": {
                     "total_mb": total_mb, "free_mb": free_mb, "used_mb": round(used_mb, 2),
                     "usage_pct": sga_usage_pct,
+                    "target_mb": sga_params.get("target_mb"),
+                    "max_mb": sga_params.get("max_mb"),
+                    "memory_target_mb": sga_params.get("memory_target_mb"),
                 },
+                "sga_components": sga_components,
                 "pga": {
                     "target_mb": pga.get("target_mb"),
                     "allocated_mb": pga.get("allocated_mb"),
@@ -337,6 +396,17 @@ class PerformanceCollector(OracleCollector):
                     "user_rollbacks": sysstat.get("user_rollbacks"),
                 },
                 "workarea": workarea,
+                "io_counters": {
+                    "logical_reads": sysstat.get("logical_reads"),
+                    "physical_reads": sysstat.get("physical_reads"),
+                    "physical_writes": sysstat.get("physical_writes"),
+                },
+                "library_cache": {
+                    "pins": library.get("pins"),
+                    "hits": library.get("pinhits"),
+                    "reloads": library.get("reloads"),
+                },
+                "top_segments": top_segments,
                 "time_model": time_model,
                 "cpu_count": cpu_count,
                 "latch": latch,
@@ -348,6 +418,7 @@ class PerformanceCollector(OracleCollector):
                 "memory_symptoms": memory_symptoms,
                 "sysmetric": sysmetric,
                 "top_sql_cpu": top_sql_cpu,
+                "top_cpu_sessions": top_cpu_sessions,
                 "active_sessions": active_sessions,
                 "warnings": warnings,
             }

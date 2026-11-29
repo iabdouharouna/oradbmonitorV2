@@ -4,6 +4,8 @@ import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import Message from 'primevue/message'
 import { supervisionNavItems } from '@/composables/useSupervisionDetail'
+import { refreshMode } from '@/composables/useRefreshMode'
+import RefreshControls from '@/components/monitoring/RefreshControls.vue'
 import type { LatestTargetState, TargetSummary } from '@/types/api'
 
 type UiState = { isLoading: { value: boolean }; isError: { value: boolean }; errorMessage: { value: string | null }; isEmpty?: { value: boolean }; state?: { value: string } }
@@ -128,7 +130,7 @@ const scoreScale = [
       <template v-else-if="target">
         <header class="db-sticky-header">
           <div class="db-header-top">
-            <div class="db-top-left"><div class="db-icon-box"><i class="pi pi-database"></i></div><div class="db-ident"><h1 class="db-name">{{ target.name }}</h1><span class="db-dot">•</span><span class="env-badge">{{ envLabel }}</span></div></div>
+            <div class="db-top-left"><div class="db-icon-box"><i class="pi pi-database"></i></div><div class="db-ident"><h1 class="db-name">{{ target.name }}</h1><span class="db-dot">•</span><span class="env-badge">{{ envLabel }}</span><template v-if="refreshMode !== 'manual'"><span class="db-dot">•</span><span class="live-pill"><span class="live-dot" aria-hidden="true"></span>En direct</span></template><template v-if="refreshing"><span class="db-dot">•</span><span class="refresh-pill"><i class="pi pi-spin pi-spinner" aria-hidden="true"></i>Mise à jour...</span></template></div></div>
             <div class="db-top-center">
               <div class="score-hover-wrap" @mouseenter="hover = true" @mouseleave="hover = false">
                 <button type="button" class="score-block score-block-btn" aria-haspopup="dialog" :aria-expanded="dialogVisible" aria-describedby="score-hover-card" aria-label="Voir le détail du score de santé" @click="dialogVisible = true; tab = 'overview'" @focus="hover = true" @blur="hover = false">
@@ -152,7 +154,7 @@ const scoreScale = [
                 </div>
               </div>
             </div>
-            <div class="db-top-right"><div class="update-block"><div class="update-line"><i class="pi pi-clock"></i><span>Actualisé {{ fmtRelative(lastCheck) }}</span></div><div class="update-controls"><button type="button" class="mode-btn" disabled><span>Actualisation : Manuel</span><i class="pi pi-chevron-down"></i></button><button type="button" class="refresh-btn" :disabled="refreshing" @click="emit('refresh')" aria-label="Actualiser"><i class="pi" :class="refreshing ? 'pi-spin pi-spinner' : 'pi-refresh'"></i></button></div></div></div>
+            <div class="db-top-right"><RefreshControls :last-check="lastCheck" :refreshing="refreshing" @refresh="emit('refresh')" /></div>
           </div>
           <div class="db-header-bottom"><div class="meta-row"><span class="meta-item"><span class="meta-label">Version :</span> <strong>{{ dbVersion || '—' }}</strong></span><span class="meta-sep">|</span><span class="meta-item"><i class="pi pi-clock meta-ico"></i><span class="meta-label">Disponibilité :</span> <strong>{{ uptimeLabel || '—' }}</strong></span></div><button type="button" class="pdf-btn" disabled><i class="pi pi-file-pdf"></i><span>Exporter en PDF</span></button></div>
         </header>
@@ -248,10 +250,10 @@ const scoreScale = [
 .hover-desc{margin:0 0 .75rem;font-size:.88rem;color:#374151;line-height:1.5}.hover-verdict{margin:0 0 .85rem;padding:.7rem .75rem;background:#fff7ed;border:1px solid #fed7aa;border-radius:.55rem}.hover-verdict-title{margin:0 0 .3rem;font-size:.8rem;font-weight:700;color:#9a3412;line-height:1.35}.hover-verdict-text{margin:0;font-size:.77rem;color:#c2410c;line-height:1.45}
 .hover-repart{display:flex;flex-direction:column;gap:.55rem}.hover-repart-title{margin:0 0 .1rem;font-size:.72rem;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.03em}.hover-repart-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;font-size:.88rem;color:#374151}.hover-repart-row .left{display:inline-flex;align-items:center;gap:.5rem;min-width:0}.hover-repart-row .left .muted{color:#6b7280}.hover-repart-row .val{font-weight:700}.hover-repart-row .crit,.hover-repart-row i.crit{color:#dc2626}.hover-repart-row .warn,.hover-repart-row i.warn{color:#ca8a04}.hover-repart-row .good,.hover-repart-row i.good{color:#16a34a}
 .hover-sep{height:1px;background:#e5e7eb;margin:.85rem 0}.hover-calc-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:.5rem;padding:.65rem .75rem;border:0;border-radius:.55rem;background:#eff6ff;color:#2563eb;font-size:.88rem;font-weight:600;cursor:pointer}.hover-calc-btn:hover{background:#dbeafe;color:#1d4ed8}.hover-foot{margin:.55rem 0 0;font-size:.72rem;color:#9ca3af;text-align:center;line-height:1.4;font-style:italic}
-.db-top-right{display:flex;justify-content:flex-end}.update-block{display:flex;flex-direction:column;align-items:flex-end;gap:.35rem}.update-line{font-size:.75rem;color:#4b5563;display:flex;align-items:center;gap:.35rem;white-space:nowrap}.update-line i{color:#9ca3af;font-size:.8rem}.update-controls{display:flex;align-items:center;gap:.4rem}.mode-btn{display:inline-flex;align-items:center;gap:.45rem;padding:.4rem .65rem;font-size:.75rem;color:#374151;background:#fff;border:1px solid #e5e7eb;border-radius:.375rem}.mode-btn i{font-size:.7rem;color:#9ca3af}.refresh-btn{width:32px;height:32px;display:grid;place-items:center;border:1px solid #e5e7eb;background:#fff;color:#6b7280;border-radius:.375rem;cursor:pointer;transition:border-color .18s ease,color .18s ease,background-color .18s ease,transform .18s ease}.refresh-btn:hover:not(:disabled){border-color:#fdba74;color:#ea580c;background:#fff7ed;transform:rotate(20deg)}.refresh-btn:active:not(:disabled){transform:rotate(45deg)}
+.db-top-right{display:flex;justify-content:flex-end}
 .db-header-bottom{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.45rem 2rem;background:#fff7ed;border-top:1px solid #ffedd5}.meta-row{display:flex;align-items:center;gap:1.25rem;font-size:.78rem;color:#374151;flex-wrap:wrap}.meta-item{display:inline-flex;align-items:center;gap:.35rem}.meta-label{color:#6b7280}.meta-row strong{font-weight:600;color:#111827}.meta-sep{color:#fdba74}.meta-ico{color:#9ca3af;font-size:.78rem}.pdf-btn{display:inline-flex;align-items:center;gap:.45rem;padding:.4rem .8rem;font-size:.78rem;font-weight:500;color:#c2410c;background:#fff;border:1px solid #fdba74;border-radius:.375rem;cursor:not-allowed}
 .detail-content{padding:1.25rem 1.5rem 1.5rem}
-@media (max-width:1023px){.detail-layout{grid-template-columns:1fr}.detail-sidebar{position:static;height:auto;max-height:70vh}.db-header-top{grid-template-columns:1fr;justify-items:start}.db-top-center,.db-top-right{justify-content:flex-start}.update-block{align-items:flex-start}}
+@media (max-width:1023px){.detail-layout{grid-template-columns:1fr}.detail-sidebar{position:static;height:auto;max-height:70vh}.db-header-top{grid-template-columns:1fr;justify-items:start}.db-top-center,.db-top-right{justify-content:flex-start}}
 @media (max-width:760px){.db-header-top,.db-header-bottom,.detail-content{padding-left:1rem;padding-right:1rem}.score-hover-card{left:auto;right:0;margin-left:0;width:min(320px,calc(100vw - 2rem))}.score-hover-card::before{left:auto;right:2rem}}
 @media (max-width:520px){.db-name{font-size:1.4rem}}
 /* score modal styles */

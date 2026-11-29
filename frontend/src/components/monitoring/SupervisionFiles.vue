@@ -2,61 +2,327 @@
 import { computed, ref } from 'vue'
 import SupervisionDetailShell from './SupervisionDetailShell.vue'
 import SupervisionHelpGuide from './SupervisionHelpGuide.vue'
+import SupervisionFilesOverview from './SupervisionFilesOverview.vue'
+import SupervisionFilesAnalysis from './SupervisionFilesAnalysis.vue'
+import SupervisionFilesAudit from './SupervisionFilesAudit.vue'
 import { useSupervisionDetail } from '@/composables/useSupervisionDetail'
+
 const d = useSupervisionDetail()
-const { t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab, lastCheck, fmtRelative, envLabel, load, refresh, goNav, domainSnapshot, dbVersion, uptimeLabel } = d
-type Tab='overview'|'datafiles'|'redo'|'control'|'help'
+const {
+  t, target, latest, ui, refreshing, scoreDialogVisible, scoreHover, scoreTab,
+  lastCheck, fmtRelative, envLabel, load, refresh, goNav, domainSnapshot,
+  dbVersion, uptimeLabel, overviewData
+} = d
+
+type Tab = 'overview' | 'analyse' | 'audit' | 'help'
 const tab = ref<Tab>('overview')
+
 const snap = computed(() => domainSnapshot('storage'))
 const hasReal = computed(() => snap.value?.status === 'success')
 const payload = computed(() => (snap.value?.payload as any) || {})
-const datafiles = computed(() => (payload.value.datafiles as any[] || []))
-const redo = computed(() => (payload.value.redo_logs as any[] || []))
-const controlfiles = computed(() => (payload.value.controlfiles as any[] || []))
 const db = computed(() => payload.value.database || {})
+const datafiles = computed(() => (payload.value.datafiles as any[] | undefined) || [])
+const redoLogs = computed(() => (payload.value.redo_logs as any[] | undefined) || [])
+const controlfiles = computed(() => (payload.value.controlfiles as any[] | undefined) || [])
+const spfile = computed(() => payload.value.spfile || null)
+
+// Score des Verrous (score_domains « Verrous »).
+const filesScore = computed(() => {
+  const rows = (overviewData.value?.score_domains ?? []) as Array<Record<string, any>>
+  const row = rows.find((r) => r?.name === 'Fichiers')
+  const score = row?.score
+  return typeof score === 'number' && Number.isFinite(score) ? score : null
+})
+const scoreTone = computed(() => {
+  const s = filesScore.value
+  if (s == null) return 'slate'
+  return s >= 80 ? 'good' : s >= 60 ? 'warn' : s >= 40 ? 'orange' : 'crit'
+})
+const hoverStatus = computed(() => {
+  const s = filesScore.value
+  if (s == null) return { label: 'Indisponible', tone: 'slate', icon: 'pi-info-circle' }
+  if (s >= 80) return { label: 'Excellent', tone: 'green', icon: 'pi-check-circle' }
+  if (s >= 60) return { label: 'Bon', tone: 'yellow', icon: 'pi-check-circle' }
+  if (s >= 40) return { label: 'Attention', tone: 'orange', icon: 'pi-exclamation-triangle' }
+  return { label: 'Critique', tone: 'red', icon: 'pi-exclamation-triangle' }
+})
+
+const scoreVisible = ref(false)
+
+// Hero KPI×6 (maquette09 — statiques).
+const redoGroups = computed(() => new Set(redoLogs.value.map((r) => r['group#'] ?? r.group)).size)
+const redoMultiplexed = computed(() =>
+  redoLogs.value.length > 0 && redoLogs.value.every((r) => Number(r.members ?? 1) >= 2)
+)
+const dataTotalGb = computed(() => {
+  const mb = datafiles.value.reduce((s, f) => s + (Number(f.size_mb) || 0), 0)
+  return Math.round((mb / 1024) * 10) / 10
+})
+const autoextendPct = computed(() => {
+  const n = datafiles.value.length
+  if (!n) return null
+  const yes = datafiles.value.filter((f) => String(f.autoextensible).toUpperCase() === 'YES').length
+  return { pct: Math.round((yes / n) * 100), yes, n }
+})
+const controlCount = computed(() => controlfiles.value.length)
+const robustesse = computed(() => {
+  const okControl = controlCount.value >= 3
+  const okRedo = redoMultiplexed.value
+  const okAuto = autoextendPct.value != null && autoextendPct.value.pct === 100
+  const score = [okControl, okRedo, okAuto].filter(Boolean).length
+  if (score === 3) return { value: 'Bonne', badge: 'Optimal', tone: 'good' }
+  if (score >= 1) return { value: 'Moyenne', badge: 'Surveiller', tone: 'warn' }
+  return { value: 'Faible', badge: 'Attention', tone: 'crit' }
+})
+const kpis = computed(() => [
+  { label: 'SPFILE', value: hasReal.value ? (spfile.value ? '✓' : '✗') : '—',
+    badge: !hasReal.value ? '—' : spfile.value ? 'Optimal' : 'Attention',
+    tone: !hasReal.value ? 'slate' : spfile.value ? 'good' : 'crit',
+    sub: !hasReal.value ? '' : spfile.value ? 'Config persistante' : 'SPFILE absent — config non persistée', title: '' },
+  { label: 'Control Files', value: hasReal.value ? String(controlCount.value) : '—',
+    badge: !hasReal.value ? '—' : controlCount.value >= 3 ? 'Optimal' : 'À renforcer',
+    tone: !hasReal.value ? 'slate' : controlCount.value >= 3 ? 'good' : 'warn',
+    sub: 'Recommandé ≥3', title: '' },
+  { label: 'Groupes Redo', value: hasReal.value ? String(redoGroups.value) : '—',
+    badge: !hasReal.value ? '—' : redoMultiplexed.value ? 'Optimal' : 'Surveiller',
+    tone: !hasReal.value ? 'slate' : redoMultiplexed.value ? 'good' : 'warn',
+    sub: !hasReal.value ? '' : redoMultiplexed.value ? 'Multiplexé' : 'Non multiplexé', title: '' },
+  { label: 'Data Files', value: hasReal.value ? String(datafiles.value.length) : '—',
+    badge: 'Info', tone: 'slate',
+    sub: hasReal.value ? `${dataTotalGb.value} GB` : '', title: '' },
+  { label: 'Autoextend', value: hasReal.value ? (autoextendPct.value ? `${autoextendPct.value.pct}%` : '—') : '—',
+    badge: !hasReal.value ? '—' : autoextendPct.value && autoextendPct.value.pct === 100 ? 'Protection complète' : 'Surveiller',
+    tone: !hasReal.value ? 'slate' : autoextendPct.value && autoextendPct.value.pct === 100 ? 'good' : 'warn',
+    sub: hasReal.value && autoextendPct.value ? `${autoextendPct.value.yes}/${autoextendPct.value.n} fichiers` : '', title: '' },
+  { label: 'Robustesse', value: hasReal.value ? robustesse.value.value : '—',
+    badge: hasReal.value ? robustesse.value.badge : '—',
+    tone: hasReal.value ? robustesse.value.tone : 'slate',
+    sub: '', title: '' }
+])
+
+const tabs = [
+  { id: 'overview' as Tab, l: "Vue d'ensemble", i: 'pi-chart-pie', title: "Résumé de l'état des fichiers Oracle" },
+  { id: 'analyse' as Tab, l: 'Analyse détaillée', i: 'pi-search', title: 'Détails complets par catégorie de fichiers' },
+  { id: 'audit' as Tab, l: 'Audit Configuration', i: 'pi-clipboard-check', title: 'Audit de configuration et volumétrie' },
+  { id: 'help' as Tab, l: 'Aide', i: 'pi-book', title: 'Guide des fichiers Oracle' }
+]
 </script>
+
 <template>
-  <SupervisionDetailShell active-id="fichiers" :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing" :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab" :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck" :db-version="dbVersion" :uptime-label="uptimeLabel"
-    @load="load" @refresh="refresh(['connectivity','instance','storage'])" @go-nav="goNav($event)" @back="d.router.push({name:'supervision'})" @update:score-dialog-visible="scoreDialogVisible=$event" @update:score-hover="scoreHover=$event" @update:score-tab="scoreTab=$event">
-    <section class="page-intro panel"><div><h2 class="intro-title">Fichiers Oracle</h2><p class="intro-sub">Datafiles, redo logs, controlfiles</p></div><div class="intro-right"><div class="score-badge"><div class="sb-label">Mode log</div><div class="sb-value sm">{{ hasReal ? (db.log_mode || '—') : '—' }}</div></div></div></section>
-    <div v-if="!hasReal" class="alert info panel" style="margin-bottom:1rem"><i class="pi pi-info-circle"></i><div><strong>Données fichiers non collectées</strong><p>{{ snap?.error ? String((snap.error as any).message || snap.error) : 'Lancez une actualisation.' }}</p></div></div>
-    <section class="kpi-cards-wrap"><div class="kpi-cards"><article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Datafiles</div></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? datafiles.length : '—' }}</div></div></article><article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Redo logs</div></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? redo.length : '—' }}</div></div></article><article class="kpi-card tone-slate"><div class="kpi-top"><div class="kpi-label">Controlfiles</div></div><div class="kpi-main-row"><div class="kpi-value">{{ hasReal ? controlfiles.length : '—' }}</div></div></article></div></section>
-    <section class="perf-tabs panel"><div class="tab-bar" role="tablist"><button v-for="x in [{id:'overview',l:'Vue d\'ensemble',i:'pi-chart-pie'},{id:'datafiles',l:'Datafiles',i:'pi-database'},{id:'redo',l:'Redo',i:'pi-sync'},{id:'control',l:'Controlfiles',i:'pi-file'},{id:'help',l:'Aide',i:'pi-book'}]" :key="x.id" type="button" :class="['tab-btn',{active:tab===x.id}]" @click="tab=x.id as Tab"><i class="pi tab-ico" :class="x.i"></i><span>{{x.l}}</span></button></div><div class="tab-content">
-      <div v-if="tab==='overview'" class="tab-pane"><article class="content-card"><div class="card-head"><h3>Résumé</h3></div><div v-if="hasReal" class="kv-grid two"><div class="kv"><span>Log mode</span><strong>{{db.log_mode||'—'}}</strong></div><div class="kv"><span>Datafiles</span><strong>{{datafiles.length}}</strong></div><div class="kv"><span>Redo logs</span><strong>{{redo.length}}</strong></div><div class="kv"><span>Controlfiles</span><strong>{{controlfiles.length}}</strong></div></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
-      <div v-else-if="tab==='datafiles'" class="tab-pane"><article class="content-card"><div class="table-wrap" v-if="hasReal"><table class="data-table"><thead><tr><th>Tablespace</th><th>Fichier</th><th>MB</th><th>Autoextend</th><th>Status</th></tr></thead><tbody><tr v-for="f in datafiles" :key="f.file_name"><td>{{f.tablespace_name}}</td><td>{{f.file_name}}</td><td>{{f.size_mb}}</td><td>{{f.autoextensible}}</td><td>{{f.status}}</td></tr></tbody></table></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
-      <div v-else-if="tab==='redo'" class="tab-pane"><article class="content-card"><div class="table-wrap" v-if="hasReal"><table class="data-table"><thead><tr><th>Group</th><th>Seq</th><th>MB</th><th>Status</th><th>Archived</th><th>Member</th></tr></thead><tbody><tr v-for="r in redo" :key="String(r['group#'] ?? r.group)+'-'+String(r.member_path)"><td>{{ r['group#'] ?? r.group }}</td><td>{{ r['sequence#'] ?? r.sequence }}</td><td>{{r.size_mb}}</td><td>{{r.status}}</td><td>{{r.archived}}</td><td>{{r.member_path}}</td></tr></tbody></table></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
-      <div v-else-if="tab==='control'" class="tab-pane"><article class="content-card"><div class="table-wrap" v-if="hasReal"><table class="data-table"><thead><tr><th>Name</th><th>Block size</th><th>Blocks</th></tr></thead><tbody><tr v-for="c in controlfiles" :key="c.name"><td>{{c.name}}</td><td>{{c.block_size}}</td><td>{{c.file_size_blks}}</td></tr></tbody></table></div><div v-else class="muted">Aucune donnée collectée.</div></article></div>
-      <div v-else class="tab-pane"><SupervisionHelpGuide domain="files" title="Guide Fichiers Oracle" /></div>
-    </div></section>
+  <SupervisionDetailShell
+    active-id="fichiers"
+    :target="target" :latest="latest" :ui="ui" :t="t" :refreshing="refreshing"
+    :score-dialog-visible="scoreDialogVisible" :score-hover="scoreHover" :score-tab="scoreTab"
+    :fmt-relative="fmtRelative" :env-label="envLabel" :last-check="lastCheck"
+    :db-version="dbVersion" :uptime-label="uptimeLabel"
+    @load="load"
+    @refresh="refresh(['connectivity', 'instance', 'storage'])"
+    @go-nav="goNav($event)"
+    @back="d.router.push({ name: 'supervision' })"
+    @update:score-dialog-visible="scoreDialogVisible = $event"
+    @update:score-hover="scoreHover = $event"
+    @update:score-tab="scoreTab = $event"
+  >
+    <!-- Hero card (maquette07 : bande rouge + score + exports + KPI×4) -->
+    <section class="lk-hero">
+      <div class="lh-strip" :class="`t-${scoreTone}`"></div>
+      <div class="lh-body">
+        <div class="lh-head">
+          <div class="lh-head-text">
+            <h2 class="lh-title"><i class="pi pi-file" aria-hidden="true"></i>Fichiers Critiques Oracle</h2>
+            <p class="lh-sub">Infrastructure fichiers critiques Oracle : SPFILE, control files, redo logs, datafiles</p>
+          </div>
+          <div class="lh-actions">
+            <div class="lh-score-wrap">
+              <button type="button" class="lh-score" aria-label="Score des Fichiers — voir le détail" @click="scoreVisible = true">
+                <span class="lh-score-label">Score des Fichiers<i class="pi pi-question-circle" aria-hidden="true"></i></span>
+                <span class="lh-score-value" :class="`t-${scoreTone}`">{{ filesScore != null ? `${filesScore}%` : '—' }}</span>
+              </button>
+              <div class="lh-score-hover" role="tooltip">
+                <div class="lsh-head">
+                  <div class="lsh-score-block">
+                    <div class="lsh-score-row">
+                      <span class="lsh-score" :class="`t-${hoverStatus.tone}`">{{ filesScore != null ? `${filesScore}%` : '—' }}</span>
+                      <i class="pi" :class="[hoverStatus.icon, `t-${hoverStatus.tone}`]" :aria-label="hoverStatus.label"></i>
+                    </div>
+                    <p class="lsh-label">Score des Fichiers</p>
+                  </div>
+                  <span class="lsh-pill" :class="`t-${hoverStatus.tone}`">{{ hoverStatus.label }}</span>
+                </div>
+                <p class="lsh-explain">
+                  Ce score évalue la robustesse de votre infrastructure Oracle : SPFILE,
+                  fichiers de contrôle, redo logs et datafiles.
+                </p>
+                
+                <div class="lsh-divider"></div>
+                <button type="button" class="lsh-learn" @click="scoreVisible = true">
+                  <i class="pi pi-question-circle" aria-hidden="true"></i>
+                  <span>Comment est-il calculé ?</span>
+                </button>
+                <p class="lsh-note">Score recalculé à chaque actualisation</p>
+              </div>
+            </div>
+            <button type="button" class="lh-btn green" title="Exporter les données des fichiers en CSV" disabled>
+              <i class="pi pi-file-excel" aria-hidden="true"></i><span>CSV</span>
+            </button>
+            <button type="button" class="lh-btn red" title="Générer un rapport PDF des fichiers" disabled>
+              <i class="pi pi-file-pdf" aria-hidden="true"></i><span>PDF</span>
+            </button>
+            <button type="button" class="lh-btn" title="Actualiser les données" :disabled="refreshing" @click="refresh(['connectivity', 'instance', 'storage'])">
+              <i class="pi pi-refresh" :class="{ 'pi-spin': refreshing }" aria-hidden="true"></i><span>Actualiser</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="lh-kpi-grid">
+          <article
+            v-for="k in kpis" :key="k.label"
+            class="lh-kpi" :class="`tone-${k.tone}`"
+          >
+            <div class="lh-kpi-top">
+              <span class="lh-kpi-label">{{ k.label }}</span>
+              <span class="lh-kpi-badge" :class="`t-${k.tone}`">{{ k.badge }}</span>
+            </div>
+            <span class="lh-kpi-value" :class="`t-${k.tone}`">{{ k.value }}</span>
+            <p v-if="k.sub" class="lh-kpi-sub">{{ k.sub }}</p>
+          </article>
+        </div>
+        
+      </div>
+    </section>
+
+    <div v-if="!hasReal" class="alert info panel">
+      <i class="pi pi-info-circle"></i>
+      <div>
+        <strong>Données verrous non collectées</strong>
+        <p>{{ snap?.error ? String((snap.error as any).message || snap.error) : 'Lancez une actualisation.' }}</p>
+      </div>
+    </div>
+
+    <section class="perf-tabs panel">
+      <div class="tab-bar" role="tablist">
+        <button
+          v-for="x in tabs" :key="x.id" type="button" :title="x.title"
+          :class="['tab-btn', { active: tab === x.id }]" @click="tab = x.id"
+        >
+          <i class="pi tab-ico" :class="x.i"></i><span>{{ x.l }}</span>
+        </button>
+      </div>
+      <div class="tab-content">
+        <SupervisionFilesOverview
+          v-if="tab === 'overview'"
+          :has-real="hasReal" :payload="payload"
+        />
+        <SupervisionFilesAnalysis
+          v-else-if="tab === 'analyse'"
+          :has-real="hasReal" :datafiles="datafiles" :redo-logs="redoLogs" :controlfiles="controlfiles"
+        />
+        <SupervisionFilesAudit
+          v-else-if="tab === 'audit'"
+          :has-real="hasReal" :payload="payload"
+        />
+        <div v-else class="tab-pane">
+          <SupervisionHelpGuide domain="files" title="Guide Fichiers Oracle" />
+        </div>
+      </div>
+    </section>
   </SupervisionDetailShell>
 </template>
+
 <style scoped>
-.panel,.content-card{background:#fff;border:1px solid #e5e7eb;border-radius:.625rem;box-shadow:0 1px 2px rgba(15,23,42,.03)}
-.page-intro{padding:1.5rem 1.75rem 1.25rem;display:flex;justify-content:space-between;gap:1.5rem;align-items:flex-start;border-bottom:0;border-radius:.625rem .625rem 0 0;position:relative}.page-intro::before{content:"";position:absolute;left:0;right:0;top:0;height:8px;background:linear-gradient(90deg,#60a5fa,#2563eb);border-radius:.625rem .625rem 0 0}
-.intro-title{margin:0;font-size:2rem;color:#111827;font-weight:800}.intro-sub{margin:.45rem 0 0;color:#4b5563}.intro-right{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}.score-badge{text-align:right}.sb-label{font-size:.9rem;color:#6b7280}.sb-value{font-size:3rem;font-weight:800;color:#16a34a;line-height:1}.sb-value.warn{color:#d97706}
-.ghost-btn{display:inline-flex;align-items:center;gap:.5rem;height:42px;padding:0 1rem;border:1px solid #d1d5db;background:#fff;color:#374151;border-radius:.5rem;font-size:.95rem;font-weight:600;cursor:pointer}
-.ghost-btn.sm{height:34px;padding:0 .75rem;font-size:.82rem}
-.ghost-btn:disabled{opacity:.5;cursor:not-allowed}
-.kpi-cards-wrap{margin-bottom:1rem}.kpi-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem;padding:0 1.5rem 1.5rem;background:#fff;border:1px solid #e5e7eb;border-top:0;border-radius:0 0 .625rem .625rem}
-.kpi-card{border:1px solid #dbe3ea;border-radius:.75rem;padding:1rem;background:#f8fafc;min-height:140px}.kpi-card.clickable{cursor:pointer}.kpi-card.tone-green{background:linear-gradient(180deg,#f3fbf5,#eaf7ee);border-color:#cfe3d2}.kpi-card.tone-amber{background:linear-gradient(180deg,#fffdf5,#fff7ed);border-color:#fde68a}
-.kpi-top{display:flex;justify-content:space-between;margin-bottom:.35rem}.kpi-label{font-size:.95rem;color:#4b5563}.kpi-tag{padding:.2rem .55rem;border-radius:.3rem;font-size:.72rem;font-weight:600}.kpi-tag.good{background:rgba(255,255,255,.75);color:#15803d}.kpi-tag.warn{background:rgba(255,255,255,.75);color:#b45309}.kpi-main-row{display:flex;justify-content:space-between}.kpi-value{font-size:2rem;font-weight:700;color:#111827;line-height:1.05;margin-bottom:.35rem}.kpi-value.sm{font-size:1.6rem}.kpi-icon-box{width:42px;height:42px;display:grid;place-items:center}.kpi-icon-box i{font-size:1.5rem}.kpi-icon-box.green{color:#22c55e}.kpi-icon-box.amber{color:#d97706}.kpi-sub{font-size:.82rem;color:#6b7280}
-.info-strip{display:flex;gap:1.5rem;padding:.8rem 1rem;margin-bottom:1rem;font-size:.84rem;color:#374151;background:#f8fafc}
-.perf-tabs{overflow:hidden}.tab-bar{display:flex;border-bottom:1px solid #e5e7eb;background:#f8fafc;overflow-x:auto;padding:0 .5rem}.tab-bar.inner{padding:0;margin-top:.5rem;border:1px solid #e5e7eb;border-radius:.5rem}.tab-btn{border:0;background:transparent;padding:1rem 1.2rem;font-size:1rem;color:#4b5563;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;display:inline-flex;align-items:center;gap:.45rem}.tab-btn.active{color:#ea580c;background:#fff;border-bottom-color:#ea580c}.tab-ico{font-size:.95rem;color:#9ca3af}.tab-btn.active .tab-ico{color:#ea580c}.tab-content{padding:1.5rem}
-.content-card{padding:1.5rem}.content-card.mini{padding:1rem}.card-head{margin-bottom:1rem}.card-head.row{display:flex;justify-content:space-between;gap:1rem;align-items:center}.card-head h3{margin:0;font-size:1.2rem;color:#111827}.card-head p{margin:.35rem 0 0;color:#6b7280;font-size:.84rem}
-.dist-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem}.dist-card{padding:1rem;border:1px solid #e5e7eb;border-radius:.65rem;background:#f9fafb}.dist-top{display:flex;justify-content:space-between;gap:.5rem;align-items:center;margin-bottom:.75rem}.dist-stats{display:grid;grid-template-columns:repeat(2,1fr);gap:.75rem;margin-bottom:.75rem}.dist-stats span{display:block;font-size:1.15rem;font-weight:700;color:#111827}.dist-stats small{font-size:.74rem;color:#6b7280}.link-btn{background:none;border:0;color:#2563eb;font-weight:600;cursor:pointer;padding:0;font-size:.84rem}
-.badge{display:inline-flex;padding:.15rem .5rem;border-radius:999px;font-size:.72rem;font-weight:700}.badge.good{background:#ecfdf5;color:#15803d}.badge.warn{background:#fffbeb;color:#b45309}.badge.info{background:#eff6ff;color:#2563eb}
-.two-col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.list{display:flex;flex-direction:column;gap:.5rem}.list-btn{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.85rem 1rem;border:1px solid #e5e7eb;border-radius:.6rem;background:#f9fafb;cursor:pointer;text-align:left}.list-btn.active{border-color:#93c5fd;background:#eff6ff}.list-btn strong{display:block;color:#111827}.list-btn small{display:block;color:#6b7280;font-size:.76rem;margin-top:.15rem}
-.file-list{display:flex;flex-direction:column;gap:.5rem}.file-row{display:grid;grid-template-columns:18px 1fr auto auto;gap:.6rem;align-items:center;padding:.7rem .8rem;border:1px solid #edf2f7;border-radius:.5rem;background:#f9fafb;font-size:.82rem;color:#374151}.file-row i{color:#64748b}.file-meta strong{display:block;font-size:.82rem;color:#111827}.file-meta small{display:block;font-size:.74rem;color:#6b7280;word-break:break-all}.fsize{font-size:.78rem;color:#6b7280;white-space:nowrap}
-.audit-score{display:flex;align-items:baseline;gap:.75rem;margin-bottom:1rem}.audit-score strong{font-size:2.2rem;color:#d97706}.audit-score span{color:#6b7280;font-size:.88rem}.audit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.audit-item{padding:1rem;border:1px solid #d1fae5;background:#f0fdf4;border-radius:.65rem}.audit-item.warn{border-color:#fde68a;background:#fffbeb}.audit-item.info{border-color:#bfdbfe;background:#eff6ff}.audit-top{display:flex;justify-content:space-between;gap:.5rem;align-items:center;margin-bottom:.35rem}.audit-top strong{color:#111827}.audit-item p{margin:0;color:#4b5563;font-size:.84rem}.audit-meta{margin-top:.45rem;font-size:.76rem;color:#6b7280}
-.sub-title{margin:1.25rem 0 .65rem;font-size:.88rem;color:#374151;font-weight:700}.kv-grid{display:grid;gap:.75rem}.kv-grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}.kv{padding:.7rem .75rem;background:#f9fafb;border:1px solid #f3f4f6;border-radius:.5rem}.kv span{display:block;font-size:.73rem;color:#6b7280;margin-bottom:.2rem}.kv strong{font-size:.88rem;color:#111827}.mt12{margin-top:.75rem}.mt16{margin-top:1rem}.muted{color:#6b7280;font-size:.82rem}
-.guide-toc{background:#f8fafc;border:1px solid #e5e7eb;border-radius:.65rem;padding:1rem;margin-bottom:1.25rem}.toc-title{font-size:.84rem;font-weight:700;color:#475569;margin-bottom:.75rem}.toc-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.toc-item{display:flex;align-items:center;gap:.5rem;padding:.55rem .65rem;border-radius:.45rem;color:#334155;text-decoration:none;font-size:.82rem;background:#fff;border:1px solid #e5e7eb}.toc-item span{width:22px;height:22px;border-radius:999px;background:#fff7ed;color:#ea580c;font-size:.72rem;font-weight:800;display:grid;place-items:center}
-.gsec{border:1px solid #e5e7eb;border-radius:.65rem;overflow:hidden}.gsec-head{display:flex;align-items:center;gap:.65rem;padding:.9rem 1rem;background:#f9fafb;border-bottom:1px solid #e5e7eb}.gnum{width:28px;height:28px;border-radius:999px;background:#ea580c;color:#fff;font-size:.8rem;font-weight:800;display:grid;place-items:center}.gsec-head h4{margin:0;font-size:1rem;color:#1f2937;flex:1}.glevel{font-size:.68rem;font-weight:700;padding:.2rem .55rem;border-radius:999px;background:#ecfdf5;color:#15803d}.gbody{padding:1rem;font-size:.88rem;color:#4b5563;line-height:1.65}.gbody p{margin:0}.glossary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}.gterm{padding:.75rem;border:1px solid #e5e7eb;border-radius:.5rem;background:#f9fafb}.gterm dt{font-weight:700;color:#1f2937;font-size:.84rem;margin-bottom:.2rem}.gterm dd{margin:0;color:#6b7280;font-size:.8rem;line-height:1.5}
-.table-wrap{overflow:auto;max-height:52vh}.data-table{width:100%;border-collapse:collapse;font-size:.86rem}.data-table th,.data-table td{padding:.75rem .65rem;border-bottom:1px solid #edf2f7;text-align:left;vertical-align:top}.data-table th{font-size:.75rem;color:#6b7280;text-transform:uppercase;background:#f9fafb;position:sticky;top:0;z-index:1}
-.filter-row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:.75rem}.filter-input,.filter-select{height:38px;border:1px solid #d1d5db;border-radius:.5rem;padding:0 .75rem;font-size:.84rem;background:#fff}.filter-input{min-width:280px;flex:1}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem}.pager{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin-top:.75rem}
-.spfile-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.75rem;margin:.75rem 0}.ss{padding:.85rem;border:1px solid #e5e7eb;border-radius:.6rem;background:#f9fafb;text-align:center}.ss strong{display:block;font-size:1.4rem;color:#111827}.ss span{font-size:.78rem;color:#6b7280}
-.cat-bars{display:flex;flex-direction:column;gap:.45rem}.cat-bar{display:grid;grid-template-columns:110px 1fr 40px;gap:.5rem;align-items:center;font-size:.8rem}.cat-bar .bar{height:8px;background:#e5e7eb;border-radius:999px;overflow:hidden}.cat-bar .bar div{height:100%;background:#3b82f6}.cat-bar strong{text-align:right;color:#374151}
-.bullets{margin:0;padding-left:1.2rem;color:#4b5563;line-height:1.8;font-size:.84rem}.crit-list{display:flex;flex-direction:column;gap:.65rem}.crit-item{padding:.85rem;border:1px solid #e5e7eb;border-radius:.6rem;background:#f9fafb}.crit-top{display:flex;justify-content:space-between;gap:.5rem;align-items:center;margin-bottom:.25rem}.crit-top strong{color:#111827}.crit-item p{margin:0;font-size:.82rem;color:#4b5563;line-height:1.5}.crit-val{margin-top:.35rem;font-size:.78rem;color:#6b7280;font-weight:600}.tip-box{padding:1rem;border:1px solid #e5e7eb;border-radius:.6rem;background:#f9fafb}.tip-box strong{display:block;margin-bottom:.35rem;color:#111827}
-@media (max-width:1200px){.kpi-cards,.dist-grid,.kv-grid.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:900px){.two-col,.audit-grid,.toc-grid,.glossary{grid-template-columns:1fr}}
-@media (max-width:640px){.kpi-cards,.dist-grid,.kv-grid.four,.spfile-stats{grid-template-columns:1fr}.page-intro{flex-direction:column}.intro-right{justify-content:flex-start}.score-badge{text-align:left}}
+.panel{background:#fff;border:1px solid #e5e7eb;border-radius:.625rem;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+/* Hero (maquette07 — bande rouge, overflow:visible pour le tooltip) */
+.lk-hero{background:#fff;border:1px solid #e5e7eb;border-radius:.75rem;box-shadow:0 4px 10px rgba(15,23,42,.08);margin-bottom:1.5rem;position:relative;transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}.lk-hero.lk-hero:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
+.lh-strip{height:.5rem;transition:background .2s;border-radius:.75rem .75rem 0 0}
+.lh-strip.t-good{background:linear-gradient(to right,#4ade80,#16a34a)}
+.lh-strip.t-warn{background:linear-gradient(to right,#facc15,#ca8a04)}
+.lh-strip.t-orange{background:linear-gradient(to right,#34d399,#059669)}
+.lh-strip.t-crit{background:linear-gradient(to right,#34d399,#059669)}
+.lh-strip.t-slate{background:linear-gradient(to right,#94a3b8,#64748b)}
+.lh-body{padding:1.5rem}
+.lh-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1.5rem;flex-wrap:wrap}
+.lh-head-text{min-width:0}
+.lh-title{margin:0;display:flex;align-items:center;gap:.75rem;font-size:1.875rem;font-weight:700;color:#111827;line-height:1.15}
+.lh-title i{color:#059669;font-size:1.75rem}
+.lh-sub{margin:.25rem 0 0;color:#4b5563;font-size:1rem}
+.lh-actions{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+.lh-score-wrap{position:relative}
+.lh-score{display:flex;flex-direction:column;align-items:flex-end;gap:.25rem;appearance:none;border:0;background:transparent;padding:0;cursor:pointer;transition:opacity .15s}
+.lh-score:hover{opacity:.8}
+.lh-score-label{display:inline-flex;align-items:center;gap:.35rem;font-size:.875rem;color:#6b7280}
+.lh-score-label i{font-size:.75rem;opacity:.6}
+.lh-score-value{font-size:2.25rem;font-weight:700;line-height:1;color:#059669}
+.lh-score-value.t-good{color:#16a34a}.lh-score-value.t-warn{color:#ca8a04}.lh-score-value.t-orange{color:#059669}.lh-score-value.t-crit{color:#059669}.lh-score-value.t-slate{color:#64748b}
+.lh-btn{display:inline-flex;align-items:center;gap:.4rem;height:2.25rem;padding:0 .75rem;border:1px solid #e5e7eb;background:#fff;color:#374151;border-radius:.5rem;font:inherit;font-size:.8125rem;font-weight:500;cursor:pointer;transition:all .15s}
+.lh-btn:hover:not(:disabled){background:#f9fafb}
+.lh-btn:disabled{opacity:.4;cursor:not-allowed}
+.lh-btn.green{color:#15803d;border-color:#86efac;background:#f0fdf4}
+.lh-btn.red{color:#b91c1c;border-color:#fecaca;background:#fef2f2}
+/* Score hover tooltip */
+.lh-score-hover{position:absolute;top:calc(100% + .5rem);right:0;width:18rem;padding:.875rem;background:#fff;border:1px solid #e5e7eb;border-radius:.5rem;box-shadow:0 20px 25px -5px rgba(0,0,0,.1),0 8px 10px -6px rgba(0,0,0,.1);z-index:60;text-align:left;opacity:0;visibility:hidden;transition:opacity .15s ease .2s,visibility .15s ease .2s;pointer-events:none}
+.lh-score-wrap:hover .lh-score-hover{opacity:1;visibility:visible;pointer-events:auto}
+.lsh-head{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;margin-bottom:.625rem}
+.lsh-score-block{min-width:0}
+.lsh-score-row{display:flex;align-items:center;gap:.5rem}
+.lsh-score{font-size:1.5rem;font-weight:700;line-height:1.1}
+.lsh-score.t-green{color:#16a34a}.lsh-score.t-yellow{color:#ca8a04}.lsh-score.t-orange{color:#059669}.lsh-score.t-red{color:#059669}.lsh-score.t-slate{color:#64748b}
+.lsh-score-row i{font-size:1rem}
+.lsh-score-row i.t-green{color:#16a34a}.lsh-score-row i.t-yellow{color:#ca8a04}.lsh-score-row i.t-orange{color:#059669}.lsh-score-row i.t-red{color:#059669}.lsh-score-row i.t-slate{color:#64748b}
+.lsh-label{margin:.15rem 0 0;font-size:.75rem;color:#6b7280}
+.lsh-pill{display:inline-flex;align-items:center;padding:.25rem .625rem;border:1px solid;border-radius:999px;font-size:.75rem;font-weight:500;white-space:nowrap}
+.lsh-pill.t-green{background:#f0fdf4;border-color:#bbf7d0;color:#16a34a}
+.lsh-pill.t-yellow{background:#fefce8;border-color:#fde047;color:#ca8a04}
+.lsh-pill.t-orange{background:#fff7ed;border-color:#fed7aa;color:#059669}
+.lsh-pill.t-red{background:#fef2f2;border-color:#fecaca;color:#059669}
+.lsh-pill.t-slate{background:#f8fafc;border-color:#e2e8f0;color:#64748b}
+.lsh-explain{margin:0 0 .625rem;font-size:.75rem;color:#374155;line-height:1.5}
+.lsh-breakdown{display:flex;flex-direction:column;gap:.375rem;margin-bottom:.75rem}
+.lsh-bd-title{margin:0;font-size:.75rem;font-weight:600;color:#4b5563;text-transform:uppercase;letter-spacing:.02em}
+.lsh-bd-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;font-size:.75rem}
+.lsh-bd-label{display:inline-flex;align-items:center;gap:.375rem;color:#374155}
+.lsh-bd-label i{font-size:.875rem}
+.lsh-bd-label i.t-green{color:#16a34a}.lsh-bd-label i.t-yellow{color:#ca8a04}.lsh-bd-label i.t-orange{color:#059669}.lsh-bd-label i.t-red{color:#059669}.lsh-bd-label i.t-slate{color:#94a3b8}
+.lsh-bd-row strong{font-size:.75rem;white-space:nowrap}
+.lsh-bd-row strong.t-green{color:#16a34a}.lsh-bd-row strong.t-yellow{color:#ca8a04}.lsh-bd-row strong.t-orange{color:#059669}.lsh-bd-row strong.t-red{color:#059669}.lsh-bd-row strong.t-slate{color:#9ca3af}
+.lsh-divider{height:1px;background:#e5e7eb;margin:.625rem 0}
+.lsh-learn{display:flex;align-items:center;justify-content:center;gap:.5rem;width:100%;padding:.625rem .75rem;border:0;border-radius:.5rem;background:linear-gradient(to right,#ef4444,#059669);color:#fff;font:inherit;font-size:.8125rem;font-weight:500;cursor:pointer;transition:filter .15s}
+.lsh-learn:hover{filter:brightness(.95)}
+.lsh-note{margin:.5rem 0 0;font-size:.75rem;color:#9ca3af;text-align:center;font-style:italic}
+/* KPI×4 cliquables */
+.lh-kpi-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1.5rem}
+.lh-kpi{display:block;width:100%;text-align:left;padding:1rem;border:1px solid #e5e7eb;border-radius:.75rem;background:#f9fafb;font:inherit;color:inherit;transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}.lh-kpi.lh-kpi:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
+.lh-kpi:focus-visible{outline:2px solid #10b981;outline-offset:2px}
+.lh-kpi.tone-good{background:#f0fdf4;border-color:#bbf7d0}
+.lh-kpi.tone-warn{background:#fffbeb;border-color:#fde68a}
+.lh-kpi.tone-crit{background:#fef2f2;border-color:#fecaca}
+.lh-kpi.tone-slate{background:#f9fafb;border-color:#e5e7eb}
+.lh-kpi-top{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.5rem}
+.lh-kpi-label{font-size:.8rem;font-weight:500;color:#4b5563}
+.lh-kpi-badge{font-size:.625rem;font-weight:600;padding:.15rem .5rem;border-radius:.375rem;white-space:nowrap}
+.lh-kpi-badge.t-good{background:rgba(255,255,255,.7);color:#15803d}
+.lh-kpi-badge.t-warn{background:rgba(255,255,255,.7);color:#a16207}
+.lh-kpi-badge.t-crit{background:rgba(255,255,255,.7);color:#b91c1c}
+.lh-kpi-badge.t-slate{background:#fff;color:#6b7280;border:1px solid #e5e7eb}
+.lh-kpi-value{display:block;font-size:1.5rem;font-weight:700;line-height:1.1;color:#111827}
+.lh-kpi-value.t-good{color:#16a34a}.lh-kpi-value.t-warn{color:#ca8a04}.lh-kpi-value.t-crit{color:#059669}.lh-kpi-value.t-slate{color:#6b7280}
+.lh-note{display:flex;align-items:center;gap:.5rem;margin:.85rem 0 0;font-size:.75rem;color:#6b7280}
+.lh-note i{color:#2563eb;font-size:.9rem}
+.lh-kpi-sub{margin:.4rem 0 0;font-size:.72rem;color:#6b7280}
+.alert{display:flex;gap:.75rem;padding:1rem;border-radius:.65rem;border:1px solid;margin:0 0 1rem}
+.alert.info{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}
+.alert p{margin:.2rem 0 0;font-size:.86rem}
+.perf-tabs{overflow:hidden;transition:border-color .22s ease,box-shadow .22s ease,transform .22s ease}.perf-tabs.perf-tabs:hover{border-color:#fdba74;box-shadow:0 10px 26px rgba(249,115,22,.10),0 2px 6px rgba(15,23,42,.04);transform:translateY(-2px)}
+.tab-bar{display:flex;border-bottom:1px solid #e5e7eb;background:#f9fafb;overflow-x:auto}
+.tab-btn{position:relative;flex:1 1 0;justify-content:center;appearance:none;border:0;background:transparent;padding:1rem 1.5rem;font-size:.875rem;font-weight:500;color:#4b5563;cursor:pointer;display:inline-flex;align-items:center;gap:.5rem;white-space:nowrap;transition:background-color .15s}
+.tab-btn::after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;background:transparent;transition:background-color .15s}.tab-btn:hover{color:#111827;background:#f3f4f6}.tab-btn.active{color:#ea580c;font-weight:600;background:#fff;box-shadow:0 1px 2px0 rgba(0,0,0,.1)}.tab-btn.active::after{background:#f97316}
+.tab-ico{font-size:1.1rem;color:#9ca3af}
+.tab-btn.active .tab-ico{color:#ea580c}
+.tab-content{padding:1.5rem}
+.tab-pane{animation:fadeIn .18s ease}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@media (max-width:640px){
+  .lh-head{flex-direction:column}
+  .lh-score{align-items:flex-start}
+  .lh-kpi-grid{grid-template-columns:1fr}
+}
 </style>

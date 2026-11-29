@@ -40,7 +40,12 @@ class CapacityCollector(OracleCollector):
                        ROUND((SUM(df.bytes) - NVL(fs.free_bytes, 0)) / 1024 / 1024, 2) AS used_mb,
                        ROUND(NVL(fs.free_bytes, 0) / 1024 / 1024, 2) AS free_mb,
                        ROUND(((SUM(df.bytes) - NVL(fs.free_bytes, 0)) / NULLIF(SUM(df.bytes), 0)) * 100, 2) AS used_pct,
-                       MAX(df.autoextensible) AS autoextensible
+                       MAX(df.autoextensible) AS autoextensible,
+                       ROUND(SUM(CASE WHEN df.autoextensible = 'YES'
+                                       THEN GREATEST(NVL(df.maxbytes, 0) - df.bytes, 0)
+                                       ELSE 0 END) / 1024 / 1024, 2) AS space_remaining_mb,
+                       MAX(CASE WHEN df.autoextensible = 'YES' AND df.bytes < df.maxbytes
+                                THEN 1 ELSE 0 END) AS can_grow_flag
                 FROM dba_data_files df
                 LEFT JOIN (
                     SELECT tablespace_name, SUM(bytes) AS free_bytes
@@ -61,6 +66,9 @@ class CapacityCollector(OracleCollector):
                     "free_mb": float(r.get("free_mb") or 0),
                     "used_pct": float(r.get("used_pct") or 0),
                     "autoextensible": r.get("autoextensible"),
+                    # Deynao zJ classifier inputs: MAXSIZE margin and growth ability.
+                    "space_remaining_mb": float(r.get("space_remaining_mb") or 0),
+                    "can_grow": bool(r.get("can_grow_flag")),
                 })
 
             # TEMP tablespaces: prefer dba_temp_free_space (bytes) + autoextensible from dba_temp_files.
@@ -88,6 +96,9 @@ class CapacityCollector(OracleCollector):
                         "free_mb": float(r.get("free_mb") or 0),
                         "used_pct": float(r.get("used_pct") or 0),
                         "autoextensible": r.get("autoextensible"),
+                        # TEMP is never classified by the zJ rules (Deynao).
+                        "space_remaining_mb": None,
+                        "can_grow": None,
                     })
             except Exception:
                 # Fallback: basic temp files size only (usage unknown)
@@ -111,6 +122,8 @@ class CapacityCollector(OracleCollector):
                             "free_mb": float(r.get("size_mb") or 0),
                             "used_pct": 0.0,
                             "autoextensible": r.get("autoextensible"),
+                            "space_remaining_mb": None,
+                            "can_grow": None,
                         })
                 except Exception:
                     pass

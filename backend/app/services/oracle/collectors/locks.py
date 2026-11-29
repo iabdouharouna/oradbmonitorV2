@@ -31,6 +31,13 @@ class LocksCollector(OracleCollector):
                        COUNT(DISTINCT sid) AS sessions_with_locks
                 FROM v$lock
             """) or {}
+            # Lock type distribution (« Distribution des types de verrous »).
+            lock_types = fetch_all(conn, """
+                SELECT type, COUNT(*) AS count
+                FROM v$lock
+                GROUP BY type
+                ORDER BY COUNT(*) DESC, type
+            """, max_rows=50)
             blocked = fetch_all(conn, """
                 SELECT s.sid, s.serial#, s.username, s.program, s.machine,
                        s.blocking_session, s.blocking_session_status,
@@ -39,10 +46,55 @@ class LocksCollector(OracleCollector):
                 WHERE s.blocking_session IS NOT NULL
                 ORDER BY s.seconds_in_wait DESC NULLS LAST
             """, max_rows=50)
-            return CollectorResult(domain="locks", status="success", collected_at=collected_at,
-                                   duration_ms=int((time.perf_counter()-started)*1000),
-                                   summary="Verrous collectés.",
-                                   payload={"summary": {k:int(v) if isinstance(v,(int,float)) else v for k,v in summary.items()}, "blocked_sessions": blocked})
+            # Sessions currently waiting on a lock event (barème « Sessions en attente »).
+            lock_waits = fetch_all(conn, """
+                SELECT s.sid, s.serial# AS serial, s.username, s.event, s.wait_class,
+                       s.seconds_in_wait, s.program, s.sql_id, s.blocking_session
+                FROM v$session s
+                WHERE s.type = 'USER'
+                  AND (s.event LIKE 'enq: %' OR s.event = 'enqueue')
+                ORDER BY s.seconds_in_wait DESC NULLS LAST
+            """, max_rows=100)
+            # USER sessions connected for more than1h (KPI « Sessions longues »).
+            long_sessions = fetch_all(conn, """
+                SELECT s.sid, s.serial# AS serial, s.username, s.program, s.machine,
+                       s.status, s.event, s.sql_id, s.logon_time,
+                       s.last_call_et AS duration_s
+                FROM v$session s
+                WHERE s.type = 'USER'
+                  AND (CAST(SYSTIMESTAMP AS DATE) - CAST(s.logon_time AS DATE)) * 24 > 1
+                ORDER BY s.logon_time
+            """, max_rows=100)
+            for r in long_sessions:
+                if r.get("logon_time") is not None:
+                    r["logon_time"] = str(r["logon_time"])
+            # Deadlock frequency inputs (barème « Deadlocks »): total / uptime.
+            dl = fetch_one(conn, """
+                SELECT NVL(SUM(value), 0) AS deadlocks_total
+                FROM v$sysstat WHERE name = 'enqueue deadlocks'
+            """) or {}
+            up = fetch_one(conn, """
+                SELECT FLOOR((CAST(SYSTIMESTAMP AS DATE) - CAST(startup_time AS DATE)) * 86400) AS uptime_s
+                FROM v$instance
+            """) or {}
+            payload = {
+                "summary": {k: int(v) if isinstance(v, (int, float)) else v for k, v in summary.items()},
+                "blocked_sessions": blocked,
+                "lock_waits": lock_waits,
+                "long_sessions": long_sessions,
+                "lock_types": [
+                    {"type": str(r.get("type") or ""), "count": int(r.get("count") or 0)}
+                    for r in lock_types
+                ],
+                "deadlocks_total": int(dl.get("deadlocks_total") or 0),
+                "uptime_s": int(up.get("uptime_s") or 0),
+            }
+            return CollectorResult(
+                domain="locks", status="success", collected_at=collected_at,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+                summary="Verrous collectés.",
+                payload=payload,
+            )
         except Exception as exc:
             code, msg = safe_error(exc)
             return CollectorResult(domain="locks", status="failed", collected_at=collected_at,

@@ -88,3 +88,137 @@ textarea {
     padding: 0.875rem;
   }
 }
+
+
+/* Big content cards — Deynao hover (lift + orange border), shared by all
+   supervision tab panes. Double-class selectors beat the scoped component
+   rules (0,3,0 > 0,2,0) and match any element type (article/section/div). */
+.content-card,
+.arch-card, .so-card, .lo-card, .ts-card, .ov-card, .blue-card, .ac-card {
+  transition: border-color .22s ease, box-shadow .22s ease, transform .22s ease;
+}
+.content-card.content-card:hover,
+.arch-card.arch-card:hover, .so-card.so-card:hover, .lo-card.lo-card:hover,
+.ts-card.ts-card:hover, .ov-card.ov-card:hover, .blue-card.blue-card:hover,
+.ac-card.ac-card:hover {
+  border-color: #fdba74;
+  box-shadow: 0 10px 26px rgba(249, 115, 22, .10), 0 2px 6px rgba(15, 23, 42, .04);
+  transform: translateY(-2px);
+}
+
+/* SQL script viewer — reco Journalisation (motif Deynao : note + badges + copy). */
+.sql-script-panel {
+  margin-top: .5rem;
+  border: 1px solid #fed7aa;
+  border-radius: .5rem;
+  overflow: hidden;
+  background: #fff;
+}
+.sql-script-note {
+  display: flex;
+  align-items: flex-start;
+  gap: .375rem;
+  padding: .5rem .625rem;
+  background: #fff7ed;
+  border-bottom: 1px solid #fed7aa;
+  font-size: .625rem;
+  line-height: 1.45;
+  color: #9a3412;
+}
+.sql-script-note i { font-size: .625rem; margin-top: .125rem; }
+.sql-script-note strong { font-weight: 600; }
+.sql-script-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .375rem;
+  padding: .375rem .625rem;
+  background: #fff7ed;
+  border-bottom: 1px solid #fed7aa;
+}
+.sql-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .1875rem;
+  font-size: .5625rem;
+  font-weight: 600;
+  padding: .125rem .375rem;
+  border-radius: .25rem;
+  border: 1px solid transparent;
+}
+.sql-badge.ok { background: #f0fdf4; color: #15803d; border-color: #bbf7d0; }
+.sql-badge.dur { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.sql-badge.ver { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+.sql-badge.prereq {
+  background: transparent;
+  color: #78716c;
+  border: 0;
+  font-weight: 400;
+  padding: 0;
+}
+.sql-script-copy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  width: 1.5rem;
+  height: 1.5rem;
+  appearance: none;
+  border: 1px solid #fed7aa;
+  border-radius: .375rem;
+  background: #fff;
+  color: #ea580c;
+  font-size: .6875rem;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.sql-script-copy:hover { background: #ffedd5; }
+.sql-script-copy.copied { background: #f0fdf4; color: #15803d; border-color: #bbf7d0; }
+.sql-script-pre {
+  margin: 0;
+  padding: .625rem .75rem;
+  max-height: 16rem;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .6875rem;
+  line-height: 1.55;
+  color: #1f2937;
+  white-space: pre;
+  text-align: left;
+}
+
+/* En-tête supervision — pastilles Deynao (En direct / Mise à jour...). */
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  font-size: .75rem;
+  font-weight: 500;
+  color: #15803d;
+  white-space: nowrap;
+}
+.live-dot {
+  width: .375rem;
+  height: .375rem;
+  border-radius: 999px;
+  background: #22c55e;
+  animation: live-pulse 1.5s ease-in-out infinite;
+}
+@keyframes live-pulse {
+  50% { opacity: .5; }
+}
+.refresh-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  padding: .25rem .5rem;
+  font-size: .75rem;
+  color: #ea580c;
+  background: #fff7ed;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.refresh-pill i { font-size: .75rem; }
+@media (prefers-reduced-motion: reduce) {
+  .live-dot { animation: none; }
+}

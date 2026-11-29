@@ -134,7 +134,7 @@ describe('SupervisionOverview', () => {
     expect(text).toContain('Attention')
     expect(text).toContain('Sauvegardes')
     expect(text).toContain('SYSTEM')
-    expect(text).toContain('3 alerte(s)')
+    expect(text).toContain('1 alerte critique sur les dernières 24h')
     expect(text).toContain('Inconnu')
     expect(text).toContain('80-100%')
     staleDemoValues.forEach((value) => expect(text).not.toContain(value))

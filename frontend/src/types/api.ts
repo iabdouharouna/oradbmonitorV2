@@ -265,11 +265,19 @@ export interface SupervisionPerformancePga {
   recommendations: unknown[]
 }
 
+export interface SupervisionPerformanceSgaComponent {
+  name: string
+  size_mb: number
+  size_formatted: string
+  resizeable: boolean
+  is_dynamic: boolean
+}
+
 export interface SupervisionPerformanceMemory {
   sga: SupervisionPerformanceSga
   pga: SupervisionPerformancePga
-  /** Not collected by v2; always empty until a collector provides it. */
-  components: unknown[]
+  /** Dynamically managed SGA pools (v$sga_dynamic_components). */
+  components: SupervisionPerformanceSgaComponent[]
   data_available: boolean
 }
 
@@ -307,6 +315,8 @@ export interface SupervisionPerformanceSessions {
 export interface SupervisionPerformanceCpuUsage {
   host_cpu_pct: number | null
   cpu_usage_per_sec: number | null
+  /** SQL Service Response Time in milliseconds (Deynao's own field stays 0). */
+  response_time_ms: number | null
   db_cpu_ratio: number | null
   db_wait_ratio: number | null
   no_db_time: boolean
@@ -349,8 +359,19 @@ export interface SupervisionPerformanceWaitClasses {
   data_available: boolean
 }
 
+export interface SupervisionPerformanceCpuSessionRow {
+  sid: number | string | null
+  serial: number | string | null
+  username: string | null
+  program: string | null
+  status: string | null
+  cpu_seconds: number | null
+  wait_class: string | null
+  event: string | null
+}
+
 export interface SupervisionPerformanceTopSessions {
-  sessions: SupervisionPerformanceSessionRow[]
+  sessions: SupervisionPerformanceCpuSessionRow[]
   data_available: boolean
 }
 
@@ -371,10 +392,20 @@ export interface SupervisionPerformanceIoStats {
   data_available: boolean
 }
 
+export interface SupervisionPerformanceTopSegment {
+  owner: string | null
+  object_name: string | null
+  object_type: string | null
+  tablespace: string | null
+  reads: number | null
+  writes: number | null
+  total_io: number | null
+}
+
 export interface SupervisionPerformanceIo {
   stats: SupervisionPerformanceIoStats
-  /** Not collected by v2; always empty until a collector provides it. */
-  top_segments: unknown[]
+  /** Top disk segments by physical reads + writes (v$segment_statistics). */
+  top_segments: SupervisionPerformanceTopSegment[]
   data_available: boolean
 }
 
