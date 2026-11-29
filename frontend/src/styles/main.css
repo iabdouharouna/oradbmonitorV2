@@ -222,3 +222,60 @@ textarea {
 @media (prefers-reduced-motion: reduce) {
   .live-dot { animation: none; }
 }
+
+/* Barres de défilement des modales — coloration orange (thumb #ea580c, piste #ffedd5). */
+.dlg-body,
+.csd-body,
+.score-modal-body,
+.alrt-scroll,
+.enrollment-body,
+.dialog-shell,
+.p-dialog-content,
+.p-dialog-content .table-wrap {
+  scrollbar-width: thin;
+  scrollbar-color: #ea580c #ffedd5;
+}
+.dlg-body::-webkit-scrollbar,
+.csd-body::-webkit-scrollbar,
+.score-modal-body::-webkit-scrollbar,
+.alrt-scroll::-webkit-scrollbar,
+.enrollment-body::-webkit-scrollbar,
+.dialog-shell::-webkit-scrollbar,
+.p-dialog-content::-webkit-scrollbar,
+.p-dialog-content .table-wrap::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.dlg-body::-webkit-scrollbar-track,
+.csd-body::-webkit-scrollbar-track,
+.score-modal-body::-webkit-scrollbar-track,
+.alrt-scroll::-webkit-scrollbar-track,
+.enrollment-body::-webkit-scrollbar-track,
+.dialog-shell::-webkit-scrollbar-track,
+.p-dialog-content::-webkit-scrollbar-track,
+.p-dialog-content .table-wrap::-webkit-scrollbar-track {
+  background: #ffedd5;
+  border-radius: 8px;
+}
+.dlg-body::-webkit-scrollbar-thumb,
+.csd-body::-webkit-scrollbar-thumb,
+.score-modal-body::-webkit-scrollbar-thumb,
+.alrt-scroll::-webkit-scrollbar-thumb,
+.enrollment-body::-webkit-scrollbar-thumb,
+.dialog-shell::-webkit-scrollbar-thumb,
+.p-dialog-content::-webkit-scrollbar-thumb,
+.p-dialog-content .table-wrap::-webkit-scrollbar-thumb {
+  background: #ea580c;
+  border-radius: 8px;
+  border: 2px solid #ffedd5;
+}
+.dlg-body::-webkit-scrollbar-thumb:hover,
+.csd-body::-webkit-scrollbar-thumb:hover,
+.score-modal-body::-webkit-scrollbar-thumb:hover,
+.alrt-scroll::-webkit-scrollbar-thumb:hover,
+.enrollment-body::-webkit-scrollbar-thumb:hover,
+.dialog-shell::-webkit-scrollbar-thumb:hover,
+.p-dialog-content::-webkit-scrollbar-thumb:hover,
+.p-dialog-content .table-wrap::-webkit-scrollbar-thumb:hover {
+  background: #c2410c;
+}

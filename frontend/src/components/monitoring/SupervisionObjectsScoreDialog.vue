@@ -61,14 +61,15 @@ const tone = computed(() => {
     v-model:visible="visible"
     modal
     :closable="true"
+    :showHeader="false"
     :dismissable-mask="true"
     :block-scroll="true"
     class="score-dialog objects-score-dialog"
-    :style="{ width: 'min(780px, calc(100vw - 2rem))', maxHeight: '85vh' }"
+    :style="{ width: 'min(1280px, calc(100vw - 2rem))', maxHeight: '85vh' }"
     :breakpoints="{ '1024px': '95vw', '640px': 'calc(100vw - 1rem)' }"
   >
-    <template #header>
-      <div class="dlg-head">
+    <div class="dlg-modal">
+      <header class="dlg-head">
         <div class="dlg-head-left">
           <div class="dlg-head-icon"><i class="pi pi-wave-pulse" aria-hidden="true"></i></div>
           <div>
@@ -76,8 +77,8 @@ const tone = computed(() => {
             <p>Système de scoring Oracle professionnel</p>
           </div>
         </div>
-      </div>
-    </template>
+        <button type="button" class="dlg-close" aria-label="Fermer" @click="visible = false"><i class="pi pi-times" aria-hidden="true"></i></button>
+      </header>
 
     <!-- Score band: score% or "—" when the domain score is absent. -->
     <div class="dlg-score" :class="`t-${tone}`">
@@ -287,18 +288,28 @@ const tone = computed(() => {
         <p class="dlg-footnote">Aucune licence Diagnostics/Tuning Pack requise</p>
       </div>
     </div>
+      <div class="dlg-foot">
+        <div class="dlg-foot-left">
+          <span class="dlg-source-pill">Vues Oracle standard</span>
+          <span class="dlg-source-note">Aucune licence Diagnostics/Tuning Pack requise</span>
+        </div>
+        <button type="button" class="dlg-foot-close" @click="visible = false">Fermer</button>
+      </div>
+    </div>
   </Dialog>
 </template>
 
 <style scoped>
-.dlg-head{display:flex;align-items:center;justify-content:space-between;width:100%}
+.dlg-modal{display:flex;flex-direction:column;max-height:min(88vh,920px);background:#fff}
+/* Bandeau orange de l'en-tête (hors .p-dialog-header — pattern shell) */
+.dlg-head{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-shrink:0;padding:1.15rem 1.5rem;color:#fff;background:linear-gradient(to right,#f97316,#ea580c)}
+.dlg-close{display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;flex-shrink:0;border:0;border-radius:.375rem;background:transparent;color:#fff;font-size:1.25rem;cursor:pointer;transition:background .15s}
+.dlg-close:hover{background:rgba(255,255,255,.2)}
 .dlg-head-left{display:flex;align-items:center;gap:.75rem}
 .dlg-head-icon{display:grid;place-items:center;width:2.5rem;height:2.5rem;background:rgba(255,255,255,.2);border-radius:.5rem;font-size:1.25rem}
 .dlg-head h2{margin:0;font-size:1.125rem;font-weight:700}
-.dlg-head p{margin:.15rem 0 0;font-size:.75rem;color:#ffedd5}
-:deep(.objects-score-dialog .p-dialog-header){padding:1rem 1.5rem;background:linear-gradient(to right,#f97316,#ea580c);color:#fff;border:0}
-:deep(.objects-score-dialog .p-dialog-header-icons){order:2}
-:deep(.objects-score-dialog .p-dialog-header-close){color:#fff;border:0;background:transparent}
+.dlg-head p{margin:.15rem 0 0;font-size:.75rem;color:rgba(255,255,255,.92)}
+:deep(.objects-score-dialog){border-radius:1rem;box-shadow:0 24px 60px rgba(15,23,42,.22);border:1px solid #e5e7eb}
 :deep(.objects-score-dialog .p-dialog-content){padding:0;overflow:hidden}
 .dlg-score{display:flex;align-items:center;justify-content:center;padding:.875rem 1.5rem;background:#f9fafb;border-bottom:1px solid #e5e7eb}
 .dlg-score-value{font-size:1.75rem;font-weight:800;line-height:1;color:#64748b}
@@ -397,4 +408,12 @@ const tone = computed(() => {
 @media (max-width:640px){
   .dlg-tabs{padding:0 .5rem}
 }
+
+/* Pied (maquette : bg-gray-50, pill vert + note licence + Fermer) */
+.dlg-foot{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-shrink:0;padding:1rem 1.5rem;background:#f9fafb;border-top:1px solid #e5e7eb}
+.dlg-foot-left{display:flex;align-items:center;gap:.5rem;min-width:0;flex-wrap:wrap}
+.dlg-source-pill{padding:.25rem .625rem;background:#dcfce7;color:#15803d;border:1px solid #bbf7d0;border-radius:999px;font-size:.75rem;font-weight:500;white-space:nowrap}
+.dlg-source-note{font-size:.625rem;color:#6b7280}
+.dlg-foot-close{height:2.25rem;padding:0 1rem;flex-shrink:0;border:1px solid #ea580c;border-radius:.375rem;background:#ea580c;color:#fff;font-size:.875rem;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s}
+.dlg-foot-close:hover{background:#c2410c;border-color:#c2410c}
 </style>

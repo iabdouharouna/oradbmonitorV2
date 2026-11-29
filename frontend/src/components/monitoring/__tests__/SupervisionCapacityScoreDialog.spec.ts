@@ -43,6 +43,14 @@ describe('SupervisionCapacityScoreDialog', () => {
     expect(wrapper.text()).toContain('Actions')
   })
 
+  it('renders the orange header band with its own close button', async () => {
+    const wrapper = makeWrapper()
+    await flushPromises()
+    const head = wrapper.get('.csd-head')
+    expect(head.text()).toContain('Comprendre le Score de Capacité')
+    expect(head.get('.csd-close').attributes('aria-label')).toBe('Fermer')
+  })
+
   it('shows the interpretation scale and points clés on the overview tab', async () => {
     const wrapper = makeWrapper()
     await flushPromises()
@@ -93,5 +101,14 @@ describe('SupervisionCapacityScoreDialog', () => {
     expect(text).toContain('Score Attention (40-59)')
     expect(text).toContain('Score Critique (0-39)')
     expect(text).toContain("Pourquoi c'est critique ?")
+  })
+
+  it('renders the Deynao footer (source pill, licence note, Fermer)', async () => {
+    const wrapper = makeWrapper()
+    await flushPromises()
+    const foot = wrapper.get('.csd-foot')
+    expect(foot.get('.csd-source-pill').text()).toBe('Vues Oracle standard')
+    expect(foot.get('.csd-source-note').text()).toBe('Aucune licence Diagnostics/Tuning Pack requise')
+    expect(foot.get('.csd-foot-close').text()).toBe('Fermer')
   })
 })

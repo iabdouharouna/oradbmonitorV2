@@ -1115,7 +1115,7 @@ onMounted(() => {
                 </div>
                 <div class="perf-hero-actions">
                   <div class="perf-hero-score perf-score-hover-wrap" @mouseenter="perfScoreHover = true" @mouseleave="perfScoreHover = false" @focusout="onPerfScoreHoverFocusOut">
-                    <button type="button" class="perf-hero-score-btn" aria-describedby="perf-score-hero-hover-card" :aria-expanded="perfScoreHover" @focus="perfScoreHover = true" @click="perfScoreHover = !perfScoreHover">
+                    <button type="button" class="perf-hero-score-btn" aria-haspopup="dialog" :aria-expanded="perfScoreDialogVisible" aria-label="Voir le détail du score de performance" @focus="perfScoreHover = true" @click="perfScoreHover = false; perfScoreDialogTab = 'overview'; perfScoreDialogVisible = true">
                       <div class="perf-hero-score-label">Score de performance <i class="pi pi-question-circle" aria-hidden="true"></i></div>
                       <div class="perf-hero-score-value" :class="perfScoreTone">{{ scorePercent(perfScore) }}</div>
                     </button>

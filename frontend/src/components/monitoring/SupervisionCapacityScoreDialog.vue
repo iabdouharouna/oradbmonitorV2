@@ -65,14 +65,15 @@ function rowLabel(row: PenaltyRow): string {
     v-model:visible="visible"
     modal
     :closable="true"
-    :dismissable-mask="true"
+    :showHeader="false"
+    :dismissableMask="true"
     :block-scroll="true"
     class="score-dialog cap-score-dialog"
-    :style="{ width: 'min(780px, calc(100vw - 2rem))', maxHeight: '85vh' }"
+    :style="{ width: 'min(1280px, calc(100vw - 2rem))', maxHeight: '85vh' }"
     :breakpoints="{ '1024px': '95vw', '640px': 'calc(100vw - 1rem)' }"
   >
-    <template #header>
-      <div class="csd-head">
+    <div class="csd-modal">
+      <header class="csd-head">
         <div class="csd-head-left">
           <div class="csd-head-icon"><i class="pi pi-chart-line" aria-hidden="true"></i></div>
           <div>
@@ -80,8 +81,10 @@ function rowLabel(row: PenaltyRow): string {
             <p>Système de scoring Oracle professionnel</p>
           </div>
         </div>
-      </div>
-    </template>
+        <button type="button" class="csd-close" aria-label="Fermer" @click="visible = false">
+          <i class="pi pi-times" aria-hidden="true"></i>
+        </button>
+      </header>
 
     <div class="csd-tabs" role="tablist" aria-label="Détail du score de capacité">
       <button type="button" role="tab" :aria-selected="tab === 'overview'" :class="['csd-tab', { active: tab === 'overview' }]" @click="tab = 'overview'">
@@ -257,7 +260,7 @@ function rowLabel(row: PenaltyRow): string {
               <span class="mono">Score = 100 - {{ penaltyTotals.total.toFixed(2) }}</span>
               <span class="csd-final-right">
                 <span class="csd-final-score">{{ score != null ? `${score}%` : '—' }}</span>
-                <span class="csd-badge" :class="status.cls">{{ status.label }}</span>
+                <span class="csd-badge soft" :class="status.cls">{{ status.label }}</span>
               </span>
             </div>
           </div>
@@ -322,26 +325,39 @@ function rowLabel(row: PenaltyRow): string {
         </div>
       </div>
     </div>
+
+    <!-- Pied (maquette 03 view13-15 : source + licence + Fermer) -->
+    <div class="csd-foot">
+      <div class="csd-foot-left">
+        <span class="csd-source-pill">Vues Oracle standard</span>
+        <span class="csd-source-note">Aucune licence Diagnostics/Tuning Pack requise</span>
+      </div>
+      <button type="button" class="csd-foot-close" @click="visible = false">Fermer</button>
+    </div>
+    </div>
   </Dialog>
 </template>
 
 <style scoped>
-.csd-head{display:flex;align-items:center;justify-content:space-between;width:100%}
-.csd-head-left{display:flex;align-items:center;gap:.75rem}
-.csd-head-icon{display:grid;place-items:center;width:2.5rem;height:2.5rem;background:rgba(255,255,255,.2);border-radius:.5rem;font-size:1.25rem}
-.csd-head h2{margin:0;font-size:1.125rem;font-weight:700}
-.csd-head p{margin:.15rem 0 0;font-size:.75rem;color:#ffedd5}
-:deep(.cap-score-dialog .p-dialog-header){padding:1rem 1.5rem;background:linear-gradient(to right,#f97316,#ea580c);color:#fff;border:0}
-:deep(.cap-score-dialog .p-dialog-header-icons){order:2}
-:deep(.cap-score-dialog .p-dialog-header-close){color:#fff;border:0;background:transparent}
-:deep(.cap-score-dialog .p-dialog-content){padding:0;overflow:hidden}
+.csd-modal{display:flex;flex-direction:column;max-height:min(88vh,920px);background:#fff}
+/* Bandeau orange de l'en-tête (rendu propre, hors .p-dialog-header — pattern shell) */
+.csd-head{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-shrink:0;padding:1.15rem 1.5rem;color:#fff;background:linear-gradient(to right,#f97316,#ea580c)}
+.csd-head-left{display:flex;align-items:center;gap:.85rem;min-width:0}
+.csd-head-icon{display:grid;place-items:center;width:2.5rem;height:2.5rem;flex-shrink:0;background:rgba(255,255,255,.2);border-radius:.5rem;font-size:1.25rem}
+.csd-head h2{margin:0;font-size:1.25rem;font-weight:700;color:#fff}
+.csd-head p{margin:.15rem 0 0;font-size:.75rem;color:rgba(255,255,255,.92)}
+.csd-close{display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;flex-shrink:0;border:0;border-radius:.375rem;background:transparent;color:#fff;font-size:1.25rem;cursor:pointer;transition:background .15s}
+.csd-close:hover{background:rgba(255,255,255,.2)}
+:deep(.cap-score-dialog){border-radius:1rem;box-shadow:0 24px 60px rgba(15,23,42,.22);border:1px solid #e5e7eb}
+:deep(.cap-score-dialog .p-dialog-content){padding:0;overflow:hidden;background:#fff}
 .csd-tabs{display:grid;grid-template-columns:repeat(3,1fr);background:#f9fafb;border-bottom:1px solid #e5e7eb;padding:0 1.5rem}
 .csd-tab{display:flex;align-items:center;justify-content:center;gap:.5rem;padding:.875rem 0;appearance:none;border:0;background:transparent;border-bottom:2px solid transparent;margin-bottom:-1px;font-size:.875rem;color:#4b5563;cursor:pointer;transition:all .15s}
 .csd-tab:hover{color:#111827}
 .csd-tab.active{background:#fff;border-bottom-color:#ea580c;color:#ea580c;font-weight:600}
 .csd-body{padding:1.5rem;max-height:65vh;overflow-y:auto}
-.csd-pane{display:flex;flex-direction:column;gap:1rem}
-.csd-h3{display:flex;align-items:center;gap:.75rem;margin:0;font-size:1.0625rem;font-weight:600;color:#111827}
+/* Carte par onglet (maquette : rounded-lg border bg-white shadow p-4 pt-6) */
+.csd-pane{display:flex;flex-direction:column;gap:1rem;background:#fff;border:1px solid #e5e7eb;border-radius:.5rem;box-shadow:0 1px 2px rgba(15,23,42,.03);padding:1.5rem 1rem 1rem}
+.csd-h3{display:flex;align-items:center;gap:.75rem;margin:0 0 .5rem;font-size:1.125rem;font-weight:600;color:#111827}
 .csd-h3::before{content:"";width:.25rem;height:1.25rem;border-radius:999px}
 .csd-h3.accent-orange::before{background:#f97316}
 .csd-h3.accent-green::before{background:#22c55e}
@@ -367,12 +383,19 @@ function rowLabel(row: PenaltyRow): string {
 .csd-scale-row.red{background:#fef2f2;border-color:#fecaca}.csd-scale-row.red>i{color:#dc2626}.csd-scale-row.red strong{color:#7f1d1d}.csd-scale-row.red p{color:#b91c1c}
 .csd-badge{display:inline-flex;align-items:center;padding:.125rem .5rem;border-radius:999px;font-size:.6875rem;font-weight:600}
 .csd-badge.green{background:#16a34a;color:#fff}
-.csd-badge.yellow{background:#eab308;color:#fff}
-.csd-badge.orange{background:#f97316;color:#fff}
-.csd-badge.red{background:#ef4444;color:#fff}
+.csd-badge.yellow{background:#ca8a04;color:#fff}
+.csd-badge.orange{background:#ea580c;color:#fff}
+.csd-badge.red{background:#dc2626;color:#fff}
 .csd-badge.slate{background:#94a3b8;color:#fff}
+/* Badge pastel du score final (maquette : bg-{c}-50 text-{c}-600 border-{c}-200) */
+.csd-badge.soft{background:#f0fdf4;color:#16a34a;border:1px solid #bbf7d0}
+.csd-badge.soft.green{background:#f0fdf4;color:#16a34a;border-color:#bbf7d0}
+.csd-badge.soft.yellow{background:#fefce8;color:#ca8a04;border-color:#fde047}
+.csd-badge.soft.orange{background:#fff7ed;color:#ea580c;border-color:#fed7aa}
+.csd-badge.soft.red{background:#fef2f2;color:#dc2626;border-color:#fecaca}
+.csd-badge.soft.slate{background:#f8fafc;color:#64748b;border-color:#e2e8f0}
 .csd-features{padding:1rem;background:linear-gradient(to right,#fff7ed,#fef2f2);border:1px solid #fed7aa;border-radius:.5rem}
-.csd-features h4{margin:0 0 .75rem;font-size:.875rem;font-weight:600;color:#78350f}
+.csd-features h4{margin:0 0 .75rem;font-size:.875rem;font-weight:600;color:#9a3412}
 .csd-features ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:.5rem}
 .csd-features li{display:flex;align-items:flex-start;gap:.5rem;font-size:.8125rem;color:#9a3412}
 .csd-features li>i{color:#ea580c;margin-top:.125rem}
@@ -484,9 +507,19 @@ function rowLabel(row: PenaltyRow): string {
 .csd-action-warning{margin-top:.75rem;padding:.75rem;background:#fee2e2;border:1px solid #fca5a5;border-radius:.375rem}
 .csd-action-warning .title{display:flex;align-items:center;gap:.4rem;margin:0 0 .35rem;font-size:.75rem;font-weight:600;color:#991b1b}
 .csd-action-warning p{margin:0;font-size:.75rem;color:#b91c1c;line-height:1.5}
+/* Pied (maquette 03 : bg-gray-50, pill verte + note licence + Fermer) */
+.csd-foot{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-shrink:0;padding:1rem 1.5rem;background:#f9fafb;border-top:1px solid #e5e7eb}
+.csd-foot-left{display:flex;align-items:center;gap:.5rem;min-width:0}
+.csd-source-pill{padding:.25rem .625rem;background:#dcfce7;color:#15803d;border:1px solid #bbf7d0;border-radius:999px;font-size:.75rem;font-weight:500;white-space:nowrap}
+.csd-source-note{font-size:.625rem;color:#6b7280}
+/* Bouton Fermer du pied (maquette : h-9 px-4 py-2 bg-orange-600 text-white) */
+.csd-foot-close{height:2.25rem;padding:0 1rem;flex-shrink:0;border:1px solid #ea580c;border-radius:.375rem;background:#ea580c;color:#fff;font-size:.875rem;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s}
+.csd-foot-close:hover{background:#c2410c;border-color:#c2410c}
 @media (max-width:640px){
   .csd-bareme-grid{grid-template-columns:1fr}
   .csd-dist-grid{grid-template-columns:1fr}
   .csd-tabs{padding:0 .5rem}
+  .csd-foot{flex-direction:column;align-items:stretch}
+  .csd-source-note{display:none}
 }
 </style>

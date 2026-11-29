@@ -303,6 +303,23 @@ describe('SupervisionPerformance', () => {
     legacyDemoLiterals.forEach((value) => expect(allText).not.toContain(value))
   })
 
+  it('opens the performance score dialog when clicking « Score de performance »', async () => {
+    // Arrange
+    mockApi(makePerformanceData())
+
+    // Act
+    const wrapper = mount(SupervisionPerformance, { global: { stubs: globalStubs } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Comprendre le Score de Performance')
+
+    await wrapper.get('.perf-hero-score-btn').trigger('click')
+    await flushPromises()
+
+    // Assert
+    expect(wrapper.text()).toContain('Comprendre le Score de Performance')
+    expect(wrapper.get('.perf-hero-score-btn').attributes('aria-expanded')).toBe('true')
+  })
+
   it('renders explicit unavailable markers when latest.performance is null', async () => {
     // Arrange
     mockApi(null)
