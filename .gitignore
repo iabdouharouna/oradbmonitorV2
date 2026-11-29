@@ -72,3 +72,6 @@ pyinstaller-build/
 
 # Exported reports (generated artifacts)
 exports/
+
+# Maquettes de référence Deynao (fichiers locaux, hors dépôt)
+UI_maquette/
