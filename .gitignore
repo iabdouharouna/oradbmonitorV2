@@ -75,3 +75,8 @@ exports/
 
 # Maquettes de référence Deynao (fichiers locaux, hors dépôt)
 UI_maquette/
+
+# Maquettes Playwright (captures générées)
+UI_maquette_playwright/
+# Scripts de capture maquettes
+tools/maquettes/
