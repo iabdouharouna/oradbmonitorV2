@@ -1,0 +1,468 @@
+{
+  "memory": {
+    "sga": {
+      "current_mb": 1529.12,
+      "used_mb": 1457.35,
+      "free_mb": 71.77,
+      "used_pct": 95.31,
+      "free_pct": 4.69,
+      "total_formatted": {
+        "value": 1.5,
+        "unit": "GB",
+        "formatted": "1.5 GB",
+        "raw_mb": 1529.12
+      },
+      "used_formatted": {
+        "value": 1.4,
+        "unit": "GB",
+        "formatted": "1.4 GB",
+        "raw_mb": 1457.35
+      },
+      "free_formatted": {
+        "value": 71.8,
+        "unit": "MB",
+        "formatted": "71.8 MB",
+        "raw_mb": 71.77
+      },
+      "summary_text": "1.4 GB / 1.5 GB (Libre: 71.8 MB)",
+      "occupation_label": "Occupation interne de la SGA (hors mémoire libre)",
+      "usage_label": "Occupation: 95.31% • Libre: 4.69%",
+      "target_mb": 0,
+      "max_mb": 1536.0,
+      "memory_target_mb": 0,
+      "effective_target_mb": 0,
+      "target_formatted": {
+        "value": 0,
+        "unit": "MB",
+        "formatted": "0.0 MB",
+        "raw_mb": 0
+      },
+      "max_formatted": {
+        "value": 1.5,
+        "unit": "GB",
+        "formatted": "1.5 GB",
+        "raw_mb": 1536.0
+      },
+      "memory_target_formatted": {
+        "value": 0,
+        "unit": "MB",
+        "formatted": "0.0 MB",
+        "raw_mb": 0
+      },
+      "effective_target_formatted": {
+        "value": 0,
+        "unit": "MB",
+        "formatted": "0.0 MB",
+        "raw_mb": 0
+      },
+      "alert_level": "critical",
+      "alert_message": "Mémoire SGA critique: très peu de mémoire libre disponible",
+      "data_available": true,
+      "total_source": "SUM(v$sga.bytes)",
+      "free_source": "SUM(v$sgastat.free memory)",
+      "components_source": "v$sga_dynamic_components (runtime)",
+      "calculation_note": "Total alloué (runtime) - Libre (interne) = Occupation interne",
+      "warning": true,
+      "source": "SUM(v$sga.bytes) + SUM(v$sgastat.free memory)"
+    },
+    "pga": {
+      "allocated_mb": 19.767578125,
+      "in_use_mb": 16.2890625,
+      "target_mb": 512.0,
+      "used_pct": 3.9,
+      "data_available": true,
+      "calculation_method": "comprehensive metrics",
+      "limit_mb": 2048.0,
+      "limit_formatted": {
+        "value": 2.0,
+        "unit": "GB",
+        "formatted": "2.0 GB",
+        "raw_mb": 2048.0
+      },
+      "has_limit": true,
+      "max_allocated_mb": 55.466796875,
+      "freeable_mb": 1.4375,
+      "over_allocation_count": 0,
+      "cache_hit_pct": 100.0,
+      "allocated_formatted": {
+        "value": 19.8,
+        "unit": "MB",
+        "formatted": "19.8 MB",
+        "raw_mb": 19.767578125
+      },
+      "target_formatted": {
+        "value": 512,
+        "unit": "MB",
+        "formatted": "512 MB",
+        "raw_mb": 512.0
+      },
+      "in_use_formatted": {
+        "value": 16.3,
+        "unit": "MB",
+        "formatted": "16.3 MB",
+        "raw_mb": 16.2890625
+      },
+      "freeable_formatted": {
+        "value": 1.4,
+        "unit": "MB",
+        "formatted": "1.4 MB",
+        "raw_mb": 1.4375
+      },
+      "summary_text": "19.8 MB / 512 MB (Marge: 492 MB)",
+      "occupation_label": "Utilisation PGA",
+      "usage_label": "Allocation: 3.9% de la cible • Réellement utilisé: 82.4% • Limite: 1.0%",
+      "alert_level": "normal",
+      "alert_message": "Utilisation PGA normale",
+      "advisory": {
+        "current": {
+          "target_mb": 512,
+          "hit_pct": 100,
+          "overalloc_count": 0
+        }
+      },
+      "workarea": {
+        "optimal_count": 19524,
+        "onepass_count": 0,
+        "multipass_count": 0,
+        "total_count": 19524,
+        "optimal_pct": 100.0,
+        "onepass_pct": 0,
+        "multipass_pct": 0,
+        "spill_to_disk": false,
+        "multipass_detected": false,
+        "performance_impact": "normal"
+      },
+      "recommendations": []
+    },
+    "components": [
+      {
+        "name": "shared pool",
+        "size_mb": 608.0,
+        "size_formatted": "608.0 MB",
+        "resizeable": true,
+        "is_dynamic": true
+      },
+      {
+        "name": "DEFAULT buffer cache",
+        "size_mb": 544.0,
+        "size_formatted": "544.0 MB",
+        "resizeable": true,
+        "is_dynamic": true
+      },
+      {
+        "name": "large pool",
+        "size_mb": 288.0,
+        "size_formatted": "288.0 MB",
+        "resizeable": true,
+        "is_dynamic": true
+      },
+      {
+        "name": "Shared IO Pool",
+        "size_mb": 64.0,
+        "size_formatted": "64.0 MB",
+        "resizeable": true,
+        "is_dynamic": true
+      }
+    ],
+    "data_available": true
+  },
+  "sessions": {
+    "current": {
+      "total": 0,
+      "active": 0,
+      "inactive": 0,
+      "truly_active": 0,
+      "waiting": 0,
+      "max_sessions": 322,
+      "usage_pct": 0.0,
+      "monitoring_excluded": 4,
+      "filter_fallback": false,
+      "data_available": true
+    },
+    "by_type": {},
+    "top_consumers": [],
+    "data_available": true
+  },
+  "cpu": {
+    "usage": {
+      "host_cpu_pct": 14.73,
+      "cpu_usage_per_sec": 0,
+      "db_cpu_ratio": 0.21,
+      "db_wait_ratio": 99.79,
+      "no_db_time": false,
+      "data_available": true,
+      "source": "v$sys_time_model",
+      "client_mode": true,
+      "detection_method": "hostname_comparison",
+      "oracle_hostname": "redacted-host",
+      "local_hostname": "redacted-client",
+      "host_cpu_source": "osstat_delta",
+      "host_cpu_interval_seconds": 26
+    },
+    "top_sql": [
+      {
+        "sql_id": "7mvt1h88aamuh",
+        "sql_text": "SELECT payload FROM v$diag_trace_file_contents WHERE adr_hom",
+        "executions": 1,
+        "cpu_seconds": 0.39,
+        "elapsed_seconds": 0.94,
+        "schema": "DBSNMP"
+      },
+      {
+        "sql_id": "6nwsf9m88ynpa",
+        "sql_text": "SELECT trace_filename, max(line_number) FROM v$diag_trace_fi",
+        "executions": 1,
+        "cpu_seconds": 0.21,
+        "elapsed_seconds": 0.21,
+        "schema": "DBSNMP"
+      },
+      {
+        "sql_id": "9jmxk3gkka9rw",
+        "sql_text": "SELECT DISTINCT trace_filename FROM v$diag_trace_file_conten",
+        "executions": 1,
+        "cpu_seconds": 0.2,
+        "elapsed_seconds": 0.2,
+        "schema": "DBSNMP"
+      },
+      {
+        "sql_id": "3kfnuyzyqv3gx",
+        "sql_text": "SELECT sql_id, parsing_schema_name, module, action, executio",
+        "executions": 1,
+        "cpu_seconds": 0.1,
+        "elapsed_seconds": 0.11,
+        "schema": "DBSNMP"
+      },
+      {
+        "sql_id": "d0pt0by7mbnvt",
+        "sql_text": "SELECT payload FROM v$diag_trace_file_contents WHERE trace_f",
+        "executions": 1,
+        "cpu_seconds": 0.04,
+        "elapsed_seconds": 0.05,
+        "schema": "DBSNMP"
+      }
+    ],
+    "data_available": true,
+    "advanced_metrics": {
+      "aas": 0,
+      "cpu_count": 2,
+      "aas_ratio": 0.0,
+      "db_time_per_sec": 0.0,
+      "uptime_seconds": 14838.0,
+      "data_available": true
+    },
+    "wait_classes": {
+      "breakdown": [
+        {
+          "class": "User I/O",
+          "time_seconds": 4.03,
+          "waits": 9627,
+          "pct": 83.8
+        },
+        {
+          "class": "Other",
+          "time_seconds": 0.29,
+          "waits": 7812,
+          "pct": 6.0
+        },
+        {
+          "class": "Concurrency",
+          "time_seconds": 0.23,
+          "waits": 540,
+          "pct": 4.8
+        },
+        {
+          "class": "Commit",
+          "time_seconds": 0.14,
+          "waits": 31,
+          "pct": 2.9
+        },
+        {
+          "class": "Application",
+          "time_seconds": 0.04,
+          "waits": 114,
+          "pct": 0.8
+        },
+        {
+          "class": "System I/O",
+          "time_seconds": 0.04,
+          "waits": 475,
+          "pct": 0.8
+        }
+      ],
+      "total_wait_time_sec": 4.81,
+      "data_available": true
+    },
+    "top_sessions": {
+      "sessions": [],
+      "data_available": false
+    }
+  },
+  "io": {
+    "stats": {
+      "physical_reads": 179711,
+      "physical_writes": 2788,
+      "logical_reads": 2192949,
+      "cache_hit_ratio": 91.81,
+      "data_available": true
+    },
+    "top_segments": [
+      {
+        "owner": "AUDSYS",
+        "object_name": "AUD$UNIFIED",
+        "object_type": "TABLE PARTITION",
+        "tablespace": "SYSAUX",
+        "reads": 64777,
+        "writes": 8,
+        "total_io": 64785
+      }
+    ],
+    "data_available": true
+  },
+  "cache": {
+    "buffer_cache": {
+      "hit_ratio": 91.81,
+      "logical_reads": 2192949,
+      "physical_reads": 179711,
+      "status": "optimal",
+      "data_available": true
+    },
+    "library_cache": {
+      "hit_ratio": 93.79,
+      "pins": 598511,
+      "hits": 561370,
+      "reloads": 4217,
+      "status": "suboptimal",
+      "data_available": true
+    },
+    "data_available": true
+  },
+  "performance_metrics": {
+    "transactions_per_sec": 0.0,
+    "executions_per_sec": 0.0,
+    "commits_per_sec": 0.0,
+    "rollbacks_per_sec": 0.0,
+    "avg_active_sessions": 0.0,
+    "db_time_per_sec": 0.0,
+    "data_available": true
+  },
+  "recommendations": [
+    {
+      "priority": "medium",
+      "severity": "medium",
+      "category": "sql",
+      "title": "Améliorer la réutilisation du code SQL",
+      "description": "Hard parse ratio: 11.3% (cible <3%). Utilisez des bind variables.",
+      "action": "Identifier les requêtes sans bind variables et modifier l'application",
+      "sql_script": "-- Requêtes avec hard parsing excessif\nSELECT sql_id, executions, parse_calls, parse_pct, sql_text\nFROM (\n    SELECT sql_id,\n           executions,\n           parse_calls,\n           ROUND(parse_calls/GREATEST(executions,1)*100, 1) AS parse_pct,\n           SUBSTR(sql_text, 1, 100)                          AS sql_text\n    FROM   v$sql\n    WHERE  parse_calls > 100\n    AND    executions > 0\n    ORDER BY parse_calls DESC\n)\nWHERE ROWNUM <= 20;",
+      "sql_script_fr": "-- Requêtes avec hard parsing excessif\nSELECT sql_id, executions, parse_calls, parse_pct, sql_text\nFROM (\n    SELECT sql_id,\n           executions,\n           parse_calls,\n           ROUND(parse_calls/GREATEST(executions,1)*100, 1) AS parse_pct,\n           SUBSTR(sql_text, 1, 100)                          AS sql_text\n    FROM   v$sql\n    WHERE  parse_calls > 100\n    AND    executions > 0\n    ORDER BY parse_calls DESC\n)\nWHERE ROWNUM <= 20;",
+      "sql_script_en": "-- Queries with excessive hard parsing\nSELECT sql_id, executions, parse_calls, parse_pct, sql_text\nFROM (\n    SELECT sql_id,\n           executions,\n           parse_calls,\n           ROUND(parse_calls/GREATEST(executions,1)*100, 1) AS parse_pct,\n           SUBSTR(sql_text, 1, 100)                          AS sql_text\n    FROM   v$sql\n    WHERE  parse_calls > 100\n    AND    executions > 0\n    ORDER BY parse_calls DESC\n)\nWHERE ROWNUM <= 20;",
+      "script_metadata": {
+        "requires_sysdba": false,
+        "requires_downtime": false,
+        "estimated_duration": "Variable selon nombre de SQL à optimiser",
+        "prerequisites_fr": "Identifier les top hard-parses via v$sqlarea (executions=1 nombreuses). Causes typiques : SQL avec littéraux dynamiques (utiliser bind variables), shared_pool sous-dimensionné, ou cursor_sharing mal configuré.",
+        "prerequisites_en": "Identify top hard parses via v$sqlarea (numerous executions=1). Typical causes: SQL with dynamic literals (use bind variables), undersized shared_pool, or misconfigured cursor_sharing.",
+        "oracle_min_version": "11.2"
+      },
+      "impact_score": 14,
+      "impact_global": 0,
+      "action_type": "monitoring"
+    }
+  ],
+  "health_indicators": {
+    "performance_score": 85,
+    "data_quality": "complete",
+    "score_computed_at": 1796136563.557453,
+    "performance_breakdown": {
+      "reactivity": {
+        "score": 25,
+        "max_score": 25,
+        "aas": 0,
+        "cpu_count": 2,
+        "aas_ratio": 0.0,
+        "aas_score": 15,
+        "aas_max": 15,
+        "db_cpu_ratio": 0.2,
+        "cpu_score": 10,
+        "cpu_max": 10,
+        "cpu_ratio_gated_low_load": true,
+        "status": "excellent"
+      },
+      "memory": {
+        "score": 24,
+        "max_score": 25,
+        "sga_dashboard_pct": 94.4,
+        "sga_used_pct": 94.0,
+        "sga_score": 4,
+        "sga_max": 5,
+        "pga_dashboard_pct": 3.4,
+        "pga_optimal_pct": 100.0,
+        "pga_efficiency_score": 10,
+        "pga_allocation_penalty": 0,
+        "pga_score": 10,
+        "pga_max": 10,
+        "buffer_hit_ratio": 92.7,
+        "buffer_score": 2,
+        "buffer_max": 2,
+        "symptoms_score": 8,
+        "symptoms_max": 8,
+        "recent_ora_04031_count": 0,
+        "recent_ora_04036_count": 0,
+        "detection_window_minutes": 15,
+        "symptoms_available": true,
+        "status": "excellent"
+      },
+      "io": {
+        "score": 20,
+        "max_score": 20,
+        "avg_read_latency_ms": 0.03,
+        "latency_score": 12,
+        "latency_max": 12,
+        "io_wait_pct": 84.6,
+        "io_wait_score": 8,
+        "io_wait_max": 8,
+        "status": "excellent"
+      },
+      "sql": {
+        "score": 6,
+        "max_score": 20,
+        "hard_parse_ratio": 11.28,
+        "hard_score": 3,
+        "hard_max": 12,
+        "soft_parse_ratio": 88.72,
+        "soft_score": 3,
+        "soft_max": 8,
+        "status": "critical"
+      },
+      "contention": {
+        "score": 10,
+        "max_score": 10,
+        "latch_hit_ratio": 99.95,
+        "latch_score": 6,
+        "latch_max": 6,
+        "buffer_busy_pct": 0.0,
+        "buffer_busy_score": 4,
+        "buffer_busy_max": 4,
+        "status": "excellent"
+      }
+    },
+    "performance_pedagogy": {
+      "how_calculated_fr": "Score basé sur 5 critères Oracle officiels (vues V$) :\n• Réactivité DB (25 pts) : Average Active Sessions vs CPUs, DB CPU ratio\n• Efficacité Mémoire (25 pts — charte v1.4 §5.4) : SGA (5) + PGA (10) + Buffer Cache (2) + Symptômes confirmés ORA-04031/04036 < 15min (8)\n• Efficacité I/O (20 pts) : Latence disque, Wait Events I/O\n• Efficacité SQL (20 pts) : Hard/Soft parse ratio (réutilisation SQL)\n• Contention (10 pts) : Latch hit ratio, buffer busy waits",
+      "how_calculated_en": "Score based on 5 official Oracle metrics (V$ views):\n• DB Reactivity (25 pts): Average Active Sessions vs CPUs, DB CPU ratio\n• Memory Efficiency (25 pts — charter v1.4 §5.4): SGA (5) + PGA (10) + Buffer Cache (2) + Confirmed symptoms ORA-04031/04036 < 15min (8)\n• I/O Efficiency (20 pts): Disk latency, I/O Wait Events\n• SQL Efficiency (20 pts): Hard/Soft parse ratio (SQL reuse)\n• Contention (10 pts): Latch hit ratio, buffer busy waits",
+      "why_important_fr": "Ce score utilise les métriques clés des vues dynamiques Oracle. Un DBA peut faire confiance à ce score car il reflète la vraie performance utilisateur, pas des métriques superficielles.",
+      "why_important_en": "This score uses key metrics from Oracle dynamic views. A DBA can trust this score because it reflects real user performance, not superficial metrics."
+    }
+  },
+  "verdict_capped_attention": false,
+  "verdict_cap_reason": null,
+  "verdict_cap_components": [
+    "sql"
+  ],
+  "coverage": {
+    "sources_total": 5,
+    "sources_available": 5,
+    "sources_unavailable": [],
+    "unavailable_reasons": {},
+    "coverage_state": "full"
+  }
+}

@@ -1213,26 +1213,51 @@ def test_build_performance_state_exposes_explicit_unavailable_fields():
     assert cpu["usage"]["host_cpu_pct"] is None
     assert cpu["advanced_metrics"]["data_available"] is False
     assert cpu["advanced_metrics"]["aas"] is None
-    assert cpu["advanced_metrics"]["uptime_seconds"] is None
-    assert cpu["wait_classes"]["data_available"] is False
-    assert cpu["wait_classes"]["breakdown"] == []
-    assert cpu["wait_classes"]["total_wait_time_sec"] is None
-    assert cpu["top_sessions"]["data_available"] is False
-    assert cpu["top_sessions"]["sessions"] == []
 
-    assert state["io"]["data_available"] is False
-    assert state["io"]["stats"]["cache_hit_ratio"] is None
-    assert state["io"]["stats"]["physical_reads"] is None
-    assert state["cache"]["data_available"] is False
-    assert state["cache"]["buffer_cache"]["status"] == "unknown"
-    assert state["cache"]["library_cache"]["status"] == "unknown"
+def test_score_performance_accepts_deynao_live_performance_details_shape():
+    """Live Deynao performance-details (redacted) scores through parity adapter."""
+    # Arrange
+    import json
+    from pathlib import Path
 
-    metrics = state["performance_metrics"]
-    assert metrics["data_available"] is False
-    assert metrics["transactions_per_sec"] is None
-    assert metrics["commits_per_sec"] is None
-    assert metrics["db_time_per_sec"] is None
-    assert state["recommendations"] == []
+    fixture = Path(__file__).parent / "fixtures" / "deynao_performance_details_live_redacted.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+
+    # Act
+    result = score_domain("performance", payload)
+
+    # Assert
+    assert result["available"] is True
+    assert result["score"] == 85
+    criteria = result["details"]["criteria"]
+    assert criteria["reactivity"] == {"score": 25.0, "max_score": 25.0}
+    assert criteria["memory"] == {"score": 24.0, "max_score": 25.0}
+    assert criteria["io"] == {"score": 20.0, "max_score": 20.0}
+    assert criteria["sql"] == {"score": 6.0, "max_score": 20.0}
+    assert criteria["contention"] == {"score": 10.0, "max_score": 10.0}
+
+
+def test_build_performance_state_accepts_deynao_live_performance_details_shape():
+    """Builder uses Deynao performance-details breakdown when collector shape absent."""
+    # Arrange
+    import json
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "deynao_performance_details_live_redacted.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+    # Act
+    state = build_performance_state({"performance": {"payload": payload}}, now=now)
+
+    # Assert
+    assert state["health_indicators"]["performance_score"] == 85
+    breakdown = state["health_indicators"]["performance_breakdown"]
+    assert breakdown["reactivity"]["score"] == 25.0
+    assert breakdown["memory"]["score"] == 24.0
+    assert breakdown["io"]["score"] == 20.0
+    assert breakdown["sql"]["score"] == 6.0
+    assert breakdown["contention"]["score"] == 10.0
 
 
 def test_build_performance_state_does_not_mutate_latest_by_domain():

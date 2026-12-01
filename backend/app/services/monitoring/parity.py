@@ -209,9 +209,66 @@ def score_capacity(payload: dict[str, Any]) -> DomainScore:
     return _available(_score(100.0 - penalty), details)
 
 
+def _bareme_from_deynao_performance_details(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Build a barème from a live Deynao performance-details payload.
+
+    Deynao exposes `health_indicators.performance_breakdown` with the same
+    5 categories (25/25/20/20/10). We accept this shape read-only so parity
+    scoring can consume captured/live Deynao payloads without fabricating data.
+    """
+    health = payload.get("health_indicators")
+    breakdown = health.get("performance_breakdown") if isinstance(health, dict) else None
+    if not isinstance(breakdown, dict):
+        return None
+
+    categories: dict[str, Any] = {}
+    earned_total = 0.0
+    max_total = 0.0
+    for key, weight in _BAREME_WEIGHTS.items():
+        row = _dict(breakdown.get(key))
+        score = row.get("score")
+        max_score = row.get("max_score", weight)
+        available = bool(row.get("available", score is not None))
+        if not available or score is None:
+            categories[key] = {
+                "score": None,
+                "max_score": float(max_score) if isinstance(max_score, (int, float)) else float(weight),
+                "available": False,
+                "status": str(row.get("status") or "unknown"),
+                "earned": 0.0,
+                "max": float(weight),
+                "details": list(_list(row.get("details"))),
+            }
+            continue
+        earned = float(score)
+        maximum = float(max_score) if isinstance(max_score, (int, float)) and float(max_score) > 0 else float(weight)
+        categories[key] = {
+            "score": round(earned, 2),
+            "max_score": round(maximum, 2),
+            "available": True,
+            "status": str(row.get("status") or _score_band(round(earned / maximum * 100))),
+            "earned": round(earned, 2),
+            "max": round(maximum, 2),
+            "details": list(_list(row.get("details"))),
+        }
+        earned_total += earned
+        max_total += maximum
+
+    if max_total <= 0:
+        return None
+    return {
+        "total": _score(earned_total / max_total * 100),
+        "earned": round(earned_total, 2),
+        "max": round(max_total, 2),
+        "categories": categories,
+    }
+
+
 def score_performance(payload: dict[str, Any]) -> DomainScore:
-    """Score Deynao's barème (25/25/20/20/10) from real collector metrics."""
+    """Score Deynao's barème (25/25/20/20/10) from collector or Deynao payloads."""
     bareme = _performance_bareme(payload)
+    if bareme is None:
+        bareme = _bareme_from_deynao_performance_details(payload)
     if bareme is None:
         return _unavailable()
     return _available(_score(bareme["total"]), {
@@ -3073,6 +3130,8 @@ def build_performance_state(
 
     score = score_domain("performance", performance, now=now)
     bareme = _performance_bareme(performance)
+    if bareme is None:
+        bareme = _bareme_from_deynao_performance_details(performance)
     coverage = _performance_coverage(latest_by_domain)
 
     memory = _performance_memory_state(performance)
