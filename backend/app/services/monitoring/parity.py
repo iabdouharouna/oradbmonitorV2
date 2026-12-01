@@ -1179,20 +1179,111 @@ _SCORE_FUNCTIONS: dict[str, Callable[..., DomainScore]] = {
 }
 
 
+def _extract_deynao_detail_score(view: str, payload: dict[str, Any]) -> DomainScore | None:
+    """Extract score from a live Deynao supervision detail payload."""
+    score: Any = None
+    details: Any = None
+    capped = bool(payload.get("verdict_capped_attention"))
+    cap_reason = payload.get("verdict_cap_reason")
+
+    if view == "performance":
+        hi = _dict(payload.get("health_indicators"))
+        score = hi.get("performance_score")
+        details = hi.get("performance_breakdown")
+    elif view == "security":
+        score = _dict(payload.get("overview")).get("security_score")
+        details = payload.get("score_breakdown")
+    elif view == "licensing":
+        lic = _dict(payload.get("score"))
+        score = lic.get("score")
+        details = lic.get("breakdown")
+    elif view == "waits":
+        score = payload.get("performance_score", payload.get("health_score"))
+        details = payload.get("score_breakdown")
+    elif view == "processes":
+        health = _dict(payload.get("health"))
+        score = health.get("score", payload.get("health_score"))
+        details = health.get("breakdown", payload.get("score_breakdown"))
+    elif view == "alerts":
+        hs = payload.get("health_score")
+        if isinstance(hs, dict):
+            score = hs.get("score")
+            details = hs
+        else:
+            score = hs
+            details = payload.get("score_breakdown")
+    elif view == "files":
+        score = _dict(payload.get("overview")).get("health_score")
+        details = _dict(payload.get("overview")).get("score_breakdown")
+    elif view in {"capacity", "backups", "journalisation", "objects", "locks", "jobs"}:
+        score = payload.get("health_score")
+        details = payload.get("score_breakdown")
+
+    if score is None or isinstance(score, bool):
+        return None
+    try:
+        numeric = float(score)
+    except (TypeError, ValueError):
+        return None
+    if numeric != numeric:
+        return None
+
+    result_details: dict[str, Any] = {"source": "deynao_detail", "view": view}
+    if isinstance(details, dict):
+        result_details["breakdown"] = details
+        if view == "performance":
+            criteria: dict[str, Any] = {}
+            earned = 0.0
+            max_total = 0.0
+            for k, w in _BAREME_WEIGHTS.items():
+                row = _dict(details.get(k))
+                s = row.get("score")
+                ms = row.get("max_score", w)
+                if isinstance(s, (int, float)) and not isinstance(s, bool):
+                    s_f = float(s)
+                    ms_f = float(ms) if isinstance(ms, (int, float)) and not isinstance(ms, bool) else float(w)
+                    criteria[k] = {"score": s_f, "max_score": ms_f}
+                    earned += s_f
+                    max_total += ms_f
+            if criteria:
+                result_details["criteria"] = criteria
+                result_details["earned"] = round(earned, 2)
+                result_details["max"] = round(max_total, 2)
+    elif isinstance(details, list):
+        result_details["breakdown_items"] = details
+
+    return _available(
+        _score(numeric),
+        result_details,
+        verdict_capped_attention=capped,
+        verdict_cap_reason=str(cap_reason) if capped and cap_reason else None,
+    )
+
+
 def score_domain(
     view: str,
     payload: dict[str, Any] | None,
     *,
     now: datetime | None = None,
 ) -> DomainScore:
-    """Dispatch a Deynao view name (or collector domain name) to its scorer.
-
-    ``now`` is forwarded only to the time-derived backup scorer so callers can
-    make freshness decisions deterministic; every other scorer is time-free.
-    """
+    """Dispatch a Deynao view name (or collector domain name) to its scorer."""
     resolved = DOMAIN_TO_VIEW.get(view, view)
+    if not isinstance(payload, dict):
+        return _unavailable()
+    # Prefer Deynao detail payloads (contain explicit health_score/breakdown)
+    adapted = _extract_deynao_detail_score(resolved, payload)
+    if adapted is not None:
+        # For backups, still allow time-based capping logic? Keep parity: use scorer for capping when possible
+        if resolved == "backups":
+            scorer_res = score_backups(payload, now=now)
+            # Merge: prefer Deynao reported score, but keep computed capping if present
+            merged = dict(adapted)
+            merged["verdict_capped_attention"] = bool(scorer_res.get("verdict_capped_attention"))
+            merged["verdict_cap_reason"] = scorer_res.get("verdict_cap_reason")
+            return merged
+        return adapted
     scorer = _SCORE_FUNCTIONS.get(resolved)
-    if scorer is None or not isinstance(payload, dict):
+    if scorer is None:
         return _unavailable()
     if resolved == "backups":
         return score_backups(payload, now=now)

@@ -1,0 +1,597 @@
+{
+  "capacity": {
+    "health_score": 99,
+    "score_breakdown": [
+      {
+        "tablespace_name": "SYSTEM",
+        "total_mb": 378.88,
+        "used_pct": 97.73,
+        "status": "warning",
+        "importance": "CRITICAL",
+        "weight": 0.37,
+        "penalty": 0.3,
+        "autoextensible": true,
+        "can_grow": true,
+        "space_remaining_mb": 33554051.98,
+        "max_mb": 33554430.86
+      },
+      {
+        "tablespace_name": "SYSAUX",
+        "total_mb": 1126.4,
+        "used_pct": 88.09,
+        "status": "warning",
+        "importance": "CRITICAL",
+        "weight": 1.1,
+        "penalty": 0.89,
+        "autoextensible": true,
+        "can_grow": true,
+        "space_remaining_mb": 33553301.98,
+        "max_mb": 33554428.38
+      },
+      {
+        "tablespace_name": "TEMP",
+        "total_mb": 17489.92,
+        "used_pct": 100.0,
+        "status": "good",
+        "importance": "LOW",
+        "weight": 17.08,
+        "penalty": 0,
+        "autoextensible": true,
+        "can_grow": true,
+        "space_remaining_mb": 15275.98,
+        "max_mb": 32765.899999999998
+      },
+      {
+        "tablespace_name": "UNDOTBS1",
+        "total_mb": 215.04,
+        "used_pct": 11.55,
+        "status": "excellent",
+        "importance": "MEDIUM",
+        "weight": 0.21,
+        "penalty": 0,
+        "autoextensible": true,
+        "can_grow": true,
+        "space_remaining_mb": 33554221.98,
+        "max_mb": 33554437.02
+      },
+      {
+        "tablespace_name": "USERS",
+        "total_mb": 174.08,
+        "used_pct": 0.0,
+        "status": "excellent",
+        "importance": "NORMAL",
+        "weight": 0.17,
+        "penalty": 0,
+        "autoextensible": true,
+        "can_grow": true,
+        "space_remaining_mb": 33554261.98,
+        "max_mb": 33554436.06
+      }
+    ],
+    "tablespaces": [
+      {
+        "name": "SYSTEM",
+        "used_pct": 97.73
+      },
+      {
+        "name": "SYSAUX",
+        "used_pct": 88.09
+      },
+      {
+        "name": "UNDOTBS1",
+        "used_pct": 11.55
+      },
+      {
+        "name": "USERS",
+        "used_pct": 0.0
+      },
+      {
+        "name": "TEMP",
+        "used_pct": 99.72
+      }
+    ]
+  },
+  "performance": {
+    "health_indicators": {
+      "performance_score": 85,
+      "performance_breakdown": {
+        "reactivity": {
+          "score": 25,
+          "max_score": 25,
+          "aas": 0,
+          "cpu_count": 2,
+          "aas_ratio": 0.0,
+          "aas_score": 15,
+          "aas_max": 15,
+          "db_cpu_ratio": 0.2,
+          "cpu_score": 10,
+          "cpu_max": 10,
+          "cpu_ratio_gated_low_load": true,
+          "status": "excellent"
+        },
+        "memory": {
+          "score": 24,
+          "max_score": 25,
+          "sga_dashboard_pct": 94.4,
+          "sga_used_pct": 94.0,
+          "sga_score": 4,
+          "sga_max": 5,
+          "pga_dashboard_pct": 3.4,
+          "pga_optimal_pct": 100.0,
+          "pga_efficiency_score": 10,
+          "pga_allocation_penalty": 0,
+          "pga_score": 10,
+          "pga_max": 10,
+          "buffer_hit_ratio": 92.7,
+          "buffer_score": 2,
+          "buffer_max": 2,
+          "symptoms_score": 8,
+          "symptoms_max": 8,
+          "recent_ora_04031_count": 0,
+          "recent_ora_04036_count": 0,
+          "detection_window_minutes": 15,
+          "symptoms_available": true,
+          "status": "excellent"
+        },
+        "io": {
+          "score": 20,
+          "max_score": 20,
+          "avg_read_latency_ms": 0.03,
+          "latency_score": 12,
+          "latency_max": 12,
+          "io_wait_pct": 84.6,
+          "io_wait_score": 8,
+          "io_wait_max": 8,
+          "status": "excellent"
+        },
+        "sql": {
+          "score": 6,
+          "max_score": 20,
+          "hard_parse_ratio": 11.28,
+          "hard_score": 3,
+          "hard_max": 12,
+          "soft_parse_ratio": 88.72,
+          "soft_score": 3,
+          "soft_max": 8,
+          "status": "critical"
+        },
+        "contention": {
+          "score": 10,
+          "max_score": 10,
+          "latch_hit_ratio": 99.95,
+          "latch_score": 6,
+          "latch_max": 6,
+          "buffer_busy_pct": 0.0,
+          "buffer_busy_score": 4,
+          "buffer_busy_max": 4,
+          "status": "excellent"
+        }
+      }
+    }
+  },
+  "backups": {
+    "health_score": 33,
+    "score_breakdown": {
+      "last_backup": {
+        "score": 0,
+        "max_score": 30,
+        "last_backup_date": null,
+        "days_since_backup": null,
+        "hours_since_backup": null,
+        "status": "warning",
+        "frequency": {
+          "type": "unknown",
+          "label_fr": "Non détectée",
+          "label_en": "Not detected",
+          "avg_interval_hours": null,
+          "green_threshold_hours": 24,
+          "orange_threshold_hours": 72
+        },
+        "recent_failure": null,
+        "total_backups_recent": 0
+      },
+      "archivelog": {
+        "score": 10,
+        "max_score": 10,
+        "archivelog_mode": true,
+        "log_mode": "ARCHIVELOG",
+        "status": "excellent"
+      },
+      "archivelog_backup_freshness": {
+        "score": 0,
+        "max_score": 20,
+        "status": "critical",
+        "hours_since_backup": null,
+        "last_backup_date": null,
+        "archivelog_jobs_count": 0,
+        "threshold_applied": {
+          "critical": 336.0,
+          "attention": 168.0,
+          "vigilance": null
+        },
+        "log_mode": "ARCHIVELOG",
+        "environment": "unknown"
+      },
+      "fra_configured": {
+        "score": 10,
+        "max_score": 10,
+        "fra_configured": false,
+        "fra_dest": null,
+        "has_log_archive_dest": true,
+        "log_archive_dest": "/redacted/oracle/path",
+        "status": "good"
+      },
+      "autobackup": {
+        "score": 0,
+        "max_score": 10,
+        "autobackup_enabled": false,
+        "has_manual_backup": false,
+        "manual_count": 0,
+        "environment": "unknown",
+        "status": "critical"
+      },
+      "fra_usage": {
+        "score": 13,
+        "max_score": 20,
+        "reclaimable_pct": null,
+        "effective_pct": null,
+        "status": "neutral",
+        "message_fr": "FRA non configurée - espace non mesurable",
+        "message_en": "FRA not configured - space not measurable"
+      }
+    },
+    "status": {
+      "last_full_backup": null,
+      "last_incremental_backup": null,
+      "last_archivelog_backup": null,
+      "backup_running": false,
+      "recovery_file_dest": null,
+      "data_available": false
+    },
+    "log_mode": null
+  },
+  "security": {
+    "overview": {
+      "security_score": 65,
+      "total_users": 39,
+      "privileged_users": 0,
+      "locked_users": 30,
+      "expired_users": 0,
+      "active_sessions": 5,
+      "failed_logins_24h": 0,
+      "audit_enabled": true,
+      "default_pwd_status": "verified"
+    },
+    "score_breakdown": null
+  },
+  "journalisation": {
+    "health_score": 75,
+    "score_breakdown": {
+      "undo": {
+        "score": 35,
+        "max_score": 40,
+        "tablespace_name": "UNDOTBS1",
+        "usage_pct": 0.0,
+        "raw_usage_pct": 9.05,
+        "effective_capacity_mb": 33554432.0,
+        "total_mb": 210.0,
+        "used_mb": 19.0,
+        "retention_seconds": 900,
+        "autoextend_enabled": true,
+        "max_size_mb": 33554432.0,
+        "status": "good"
+      },
+      "archivelog": {
+        "score": 20,
+        "max_score": 35,
+        "enabled": true,
+        "recovery_dest": null,
+        "dest_size_mb": 0,
+        "usage_pct": 0,
+        "dest_free_mb": 0,
+        "dest_total_mb": 0,
+        "status": "warning"
+      },
+      "redo": {
+        "score": 20,
+        "max_score": 25,
+        "groups_count": 3,
+        "avg_size_mb": 200.0,
+        "total_size_mb": 600.0,
+        "switch_per_hour": 0.0,
+        "sizes_homogeneous": true,
+        "is_multiplexed": false,
+        "min_members": 1,
+        "status": "excellent"
+      }
+    },
+    "verdict_capped_attention": false,
+    "verdict_cap_reason": null
+  },
+  "objects": {
+    "health_score": 85,
+    "score_breakdown": {
+      "tables": {
+        "score": 30,
+        "max_score": 30,
+        "total_tables": 88,
+        "empty_tables": 23,
+        "large_tables": 0,
+        "tables_no_stats": 11,
+        "empty_pct": 26.14,
+        "no_stats_pct": 12.5,
+        "status": "excellent"
+      },
+      "indexes": {
+        "score": 20,
+        "max_score": 30,
+        "total_indexes": 68,
+        "unusable_indexes": 0,
+        "invalid_indexes": 0,
+        "indexes_no_stats": 35,
+        "unusable_pct": 0.0,
+        "status": "excellent"
+      },
+      "invalid_objects": {
+        "score": 20,
+        "max_score": 25,
+        "total_invalid": 1,
+        "system_invalid": 0,
+        "total_all_invalid": 1,
+        "invalid_code": 0,
+        "invalid_views": 1,
+        "invalid_triggers": 0,
+        "invalid_types": 0,
+        "invalid_synonyms": 0,
+        "invalid_java": 0,
+        "invalid_mviews": 0,
+        "invalid_other": 0,
+        "status": "warning"
+      },
+      "statistics": {
+        "score": 15,
+        "max_score": 15,
+        "total_tables_with_data": 65,
+        "never_analyzed": 0,
+        "outdated_stats": 0,
+        "outdated_pct": 0.0,
+        "status": "excellent"
+      }
+    }
+  },
+  "locks": {
+    "health_score": 100,
+    "score_breakdown": {
+      "blocking_locks": {
+        "score": 40,
+        "max_score": 40,
+        "blocking_sessions": 0,
+        "blocked_sessions": 0,
+        "status": "excellent"
+      },
+      "waiting_sessions": {
+        "score": 30,
+        "max_score": 30,
+        "waiting_sessions": 0,
+        "status": "excellent"
+      },
+      "deadlocks": {
+        "score": 30,
+        "max_score": 30,
+        "total_deadlocks": 0,
+        "deadlocks_per_day": 0.0,
+        "uptime_hours": 4.1,
+        "status": "excellent"
+      }
+    }
+  },
+  "jobs": {
+    "health_score": 100,
+    "score_breakdown": {
+      "failed_jobs": {
+        "score": 55,
+        "max_score": 55,
+        "total_jobs": 0,
+        "failed_jobs": 0,
+        "broken_jobs": 0,
+        "problematic_jobs": 0,
+        "failed_pct": 0,
+        "status": "excellent"
+      },
+      "critical_jobs": {
+        "score": 45,
+        "max_score": 45,
+        "enabled_jobs": 0,
+        "running_jobs": 0,
+        "scheduled_jobs": 0,
+        "overdue_jobs": 0,
+        "status": "excellent"
+      }
+    }
+  },
+  "waits": {
+    "performance_score": 100,
+    "health_score": null,
+    "score_breakdown": {
+      "io_waits": {
+        "score": 40,
+        "max_score": 40,
+        "avg_io_latency_ms": 0.4,
+        "io_wait_ratio": 84.23,
+        "io_wait_time_seconds": 4.06,
+        "total_wait_time_seconds": 4.82,
+        "io_event_count": 9,
+        "io_total_waits": 10102,
+        "status": "excellent"
+      },
+      "critical_sessions": {
+        "score": 30,
+        "max_score": 30,
+        "critical_count": 0,
+        "warning_count": 0,
+        "total_waiting": 0,
+        "status": "excellent"
+      },
+      "problem_classes": {
+        "score": 30,
+        "max_score": 30,
+        "total_problem_time_seconds": 0.3,
+        "problem_classes": [],
+        "status": "excellent",
+        "method": "significance_floor",
+        "problem_pct": 0.0,
+        "thresholds": {
+          "unit": "significance_floor",
+          "min_problem_seconds": 60,
+          "min_uptime_ratio": 0.005
+        },
+        "uptime_days": 0.2
+      }
+    }
+  },
+  "files": {
+    "overview": {
+      "health_score": 85,
+      "score_breakdown": {
+        "spfile": {
+          "score": 25,
+          "max_score": 25,
+          "present": true,
+          "path": "/redacted/oracle/path",
+          "status": "excellent"
+        },
+        "controlfiles": {
+          "score": 15,
+          "max_score": 25,
+          "count": 2,
+          "recommended": 3,
+          "status": "warning"
+        },
+        "redo_groups": {
+          "score": 20,
+          "max_score": 25,
+          "groups": 3,
+          "min_members": 1,
+          "max_members": 1,
+          "avg_members": 1.0,
+          "multiplexed_groups": 0,
+          "is_multiplexed": false,
+          "recommended_groups": 3,
+          "recommended_members": 2,
+          "status": "good"
+        },
+        "datafiles": {
+          "score": 25,
+          "max_score": 25,
+          "total_datafiles": 4,
+          "autoextend_count": 4,
+          "no_autoextend_count": 0,
+          "autoextend_pct": 100.0,
+          "total_size_gb": 1.85,
+          "max_potential_gb": 131072.0,
+          "status": "excellent"
+        }
+      },
+      "total_files": 11,
+      "critical_files": 7
+    }
+  },
+  "processes": {
+    "health": {
+      "score": 100,
+      "status": "HEALTHY",
+      "issues": [],
+      "recommendations": [],
+      "breakdown": {
+        "critical_processes": {
+          "score": 40,
+          "max_score": 40,
+          "total_processes": 88,
+          "critical_present": 5,
+          "critical_expected": 5,
+          "status": "excellent"
+        },
+        "availability": {
+          "score": 30,
+          "max_score": 30,
+          "current_processes": 93,
+          "max_processes": 200,
+          "usage_pct": 46.5,
+          "status": "excellent"
+        },
+        "memory_efficiency": {
+          "score": 30,
+          "max_score": 30,
+          "total_pga_mb": 359.2,
+          "pga_target_mb": 512.0,
+          "pga_limit_mb": 2048.0,
+          "pga_limit_ratio": 17.54,
+          "is_far_from_limit": true,
+          "pga_usage_pct": 70.16,
+          "status": "excellent"
+        }
+      }
+    }
+  },
+  "alerts": {
+    "health_score": {
+      "score": 92,
+      "trend": "improving",
+      "factors": {
+        "_period_hours": 24.0,
+        "warnings": -0.04852030263919617,
+        "recency": -0.03
+      },
+      "level": "info"
+    },
+    "summary": {
+      "total_errors": 4,
+      "critical_count": 0,
+      "warning_count": 1,
+      "info_count": 3,
+      "unique_error_codes": 2,
+      "time_span_hours": 5.39,
+      "average_errors_per_hour": 0.74,
+      "is_aggregated": true,
+      "original_total": 425,
+      "aggregated_count": 4
+    }
+  },
+  "licensing": {
+    "score": {
+      "score": 42,
+      "max_score": 100,
+      "status": "attention_required",
+      "breakdown": {
+        "options": {
+          "score": 5,
+          "max_score": 35,
+          "paid_present": 6,
+          "status": "critical"
+        },
+        "packs": {
+          "score": 0,
+          "max_score": 25,
+          "diagnostics_configured": true,
+          "tuning_configured": true,
+          "status": "critical"
+        },
+        "features": {
+          "score": 22,
+          "max_score": 25,
+          "paid_features_count": 1,
+          "paid_features_total": 3,
+          "paid_features_system": 2,
+          "status": "good"
+        },
+        "coverage": {
+          "score": 15,
+          "max_score": 15,
+          "sources_checked": 7,
+          "sources_total": 7,
+          "status": "excellent"
+        }
+      }
+    }
+  }
+}

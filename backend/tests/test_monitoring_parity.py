@@ -1260,6 +1260,39 @@ def test_build_performance_state_accepts_deynao_live_performance_details_shape()
     assert breakdown["contention"]["score"] == 10.0
 
 
+def test_score_domain_accepts_deynao_live_detail_payloads_p1():
+    """Redacted live Deynao detail payloads map to expected domain scores."""
+    # Arrange
+    import json
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "deynao_p1_domain_scores_live_redacted.json"
+    payloads = json.loads(fixture.read_text(encoding="utf-8"))
+    expected = {
+        "capacity": 99,
+        "performance": 85,
+        "backups": 33,
+        "security": 65,
+        "journalisation": 75,
+        "objects": 85,
+        "locks": 100,
+        "jobs": 100,
+        "waits": 100,
+        "files": 85,
+        "processes": 100,
+        "alerts": 92,
+        "licensing": 42,
+    }
+
+    # Act / Assert
+    for view, exp in expected.items():
+        result = score_domain(view, payloads[view])
+        assert result["available"] is True, view
+        assert result["score"] == exp, view
+        assert isinstance(result.get("details"), dict), view
+        assert result["details"].get("source") == "deynao_detail", view
+
+
 def test_build_performance_state_does_not_mutate_latest_by_domain():
     """The projection is pure: caller-owned snapshots survive the call unchanged."""
     # Arrange
