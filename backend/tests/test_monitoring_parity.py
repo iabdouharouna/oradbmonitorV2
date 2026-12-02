@@ -1293,6 +1293,43 @@ def test_score_domain_accepts_deynao_live_detail_payloads_p1():
         assert result["details"].get("source") == "deynao_detail", view
 
 
+def test_score_alerts_accepts_deynao_realtime_redacted_fixture():
+    """Deynao realtime aggregated payload should map through detail extractor."""
+    from pathlib import Path
+    import json
+
+    fixture = Path(__file__).parent / "fixtures" / "deynao_alerts_realtime_live_redacted.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    result = score_domain("alerts", payload)
+    assert result["available"] is True
+    assert result["score"] == 92
+    assert result["details"]["source"] == "deynao_detail"
+
+
+def test_alerts_collector_aggregation_matches_deynao_p1_warning_case():
+    """Raw V$DIAG_ALERT_EXT aggregation should approximate Deynao realtime P1 case."""
+    from app.services.oracle.collectors.alerts import aggregate_alerts
+
+    rows = []
+    for _ in range(422):
+        rows.append({"originating_timestamp": "2026-12-01 16:06:51", "message_level": 16,
+                     "message_text": "Warning: setting deprecated parameter SQL_TRACE"})
+    rows.append({"originating_timestamp": "2026-12-01 10:43:47", "message_level": 16,
+                 "message_text": "TABLE AUDSYS.AUD$UNIFIED: ADDED INTERVAL PARTITION SYS_P2843"})
+    rows.append({"originating_timestamp": "2026-12-01 10:43:46", "message_level": 16,
+                 "message_text": "Opening pdb with Resource Manager plan: DEFAULT_PLAN"})
+    rows.append({"originating_timestamp": "2026-12-01 10:43:45", "message_level": 8,
+                 "message_text": "Accessing dba_registry_sqlpatch hit error: 65047"})
+
+    payload = aggregate_alerts(rows)
+    assert payload["summary"]["is_aggregated"] is True
+    assert payload["summary"]["original_total"] == 425
+    assert payload["summary"]["aggregated_count"] == 4
+    assert payload["summary"]["warning_count"] == 1
+    assert payload["health_score"]["score"] == 92
+    assert score_domain("alerts", payload)["score"] == 92
+
+
 def test_score_security_uses_dormant_open_count_semantics():
     """Deynao comptes: dormant/never-logged-in on OPEN non-oracle users, not v$session absence."""
     result = score_domain("security", {
