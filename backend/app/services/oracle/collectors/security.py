@@ -90,7 +90,7 @@ class SecurityCollector(OracleCollector):
                   AND privilege IN ('EXECUTE','ALL')
                   AND owner='SYS'
                   AND table_name IN (
-                    'DBMS_SYS_SQL','DBMS_BACKUP_RESTORE','DBMS_CREDENTIAL',
+                    'DBMS_SYS_SQL','DBMS_BACKUP_RESTORE',
                     'UTL_MAIL','DBMS_JAVA_TEST'
                   )
             """) or {}
