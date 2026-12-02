@@ -479,7 +479,8 @@ def score_security(payload: dict[str, Any]) -> DomainScore:
         power_pts = 5
     else:
         power_pts = 0
-    if int(_num(summary.get("public_dangerous_grants"))) > 0:
+    dangerous = int(_num(summary.get("public_dangerous_grants")))
+    if dangerous > 0:
         power_pts = max(0, power_pts - 5)
 
     score = accounts_pts + audit_pts + mdp_pts + power_pts
@@ -551,7 +552,8 @@ def score_journalisation(payload: dict[str, Any]) -> DomainScore:
     else:
         arch_pts = 20
     if arch_pts > 0:
-        dest_pct = _num(fra.get("used_pct")) if fra.get("name") else 0.0
+        fra_limit = _num(fra.get("limit_gb"))
+        dest_pct = _num(fra.get("used_pct")) if fra.get("name") and fra_limit > 0 else 0.0
         if dest_pct > 90:
             arch_pts -= 15
         elif dest_pct > 80:
@@ -631,6 +633,10 @@ def score_objects(payload: dict[str, Any]) -> DomainScore:
     index_pts: int | None = None
     if payload.get("indexes_status") is not None:
         index_pts = max(0, 30 - int(_num(idx.get("unusable"))) * 10 - int(_num(idx.get("invalid"))) * 5)
+        i_total = _num(idx.get("total"))
+        i_no_stats = _num(idx.get("no_stats"))
+        if i_total > 0 and i_no_stats / i_total * 100.0 > 20:
+            index_pts = min(index_pts, 20)
 
     # --- Invalides applicatifs (max25) — len(invalid_objects) ---------------
     n_invalid = len(invalid)
@@ -896,10 +902,21 @@ def score_waits(payload: dict[str, Any]) -> DomainScore:
     problem_ratio = None
     if total_time > 0:
         problem_ratio = problem_time / total_time * 100.0
-        classes_pts = (
-            30 if problem_ratio < 5 else 20 if problem_ratio < 15
-            else 15 if problem_ratio < 30 else 5
+        # Deynao significance floor: ignore problem classes below 60s and <0.5% uptime ratio.
+        uptime_s = _num(payload.get("uptime_s"))
+        min_problem_s = 60.0
+        min_uptime_ratio = 0.005
+        significant = problem_time >= min_problem_s and (
+            uptime_s <= 0 or (problem_time / uptime_s) >= min_uptime_ratio
         )
+        if not significant:
+            classes_pts = 30
+            problem_ratio = 0.0
+        else:
+            classes_pts = (
+                30 if problem_ratio < 5 else 20 if problem_ratio < 15
+                else 15 if problem_ratio < 30 else 5
+            )
 
     measured = [p for p in (io_pts, sessions_pts, classes_pts) if p is not None]
     score = sum(measured)

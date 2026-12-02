@@ -52,6 +52,7 @@ class WaitsCollector(OracleCollector):
                 WHERE wait_class IN ('User I/O', 'System I/O')
             """) or {}
             io_latency_ms = io_row.get("io_latency_ms")
+            uptime = fetch_one(conn, "SELECT (SYSDATE - startup_time) * 86400 AS uptime_s FROM v$instance") or {}
             # USER sessions currently waiting on a non-idle event (live tab + KPI).
             current = fetch_all(conn, """
                 SELECT s.sid, s.serial# AS serial, s.username, s.status,
@@ -70,6 +71,7 @@ class WaitsCollector(OracleCollector):
                     "top_events": events,
                     "io_latency_ms": float(io_latency_ms) if io_latency_ms is not None else None,
                     "current_waits": current,
+                    "uptime_s": float(uptime["uptime_s"]) if uptime.get("uptime_s") is not None else None,
                 },
             )
         except Exception as exc:

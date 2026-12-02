@@ -65,9 +65,12 @@ class ObjectsCollector(OracleCollector):
             """) or {}
             # Barème « Index » : statuts UNUSABLE / INVALID.
             indexes_status = fetch_one(conn, """
-                SELECT SUM(CASE WHEN status = 'UNUSABLE' THEN 1 ELSE 0 END) AS unusable,
-                       SUM(CASE WHEN status = 'INVALID' THEN 1 ELSE 0 END) AS invalid
+                SELECT COUNT(*) AS total,
+                       SUM(CASE WHEN status = 'UNUSABLE' THEN 1 ELSE 0 END) AS unusable,
+                       SUM(CASE WHEN status = 'INVALID' THEN 1 ELSE 0 END) AS invalid,
+                       SUM(CASE WHEN last_analyzed IS NULL AND status = 'VALID' THEN 1 ELSE 0 END) AS no_stats
                 FROM dba_indexes
+                WHERE owner NOT IN ('SYS','SYSTEM','OUTLN','DBSNMP','APPQOSSYS','AUDSYS','CTXSYS','DVSYS','GSMADMIN_INTERNAL','LBACSYS','MDSYS','OJVMSYS','OLAPSYS','ORDDATA','ORDSYS','WMSYS','XDB')
             """) or {}
             # Barème « Statistiques » : tables appli. avec données, stats >90 jours.
             stats_obsolete = fetch_one(conn, f"""
