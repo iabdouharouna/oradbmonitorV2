@@ -54,14 +54,36 @@ class SecurityCollector(OracleCollector):
                        MAX(CASE WHEN resource_name = 'FAILED_LOGIN_ATTEMPTS' THEN TO_CHAR(limit) END) AS failed_login_attempts
                 FROM dba_profiles WHERE profile = 'DEFAULT'
             """) or {}
-            elevated = fetch_one(conn, """
-                SELECT COUNT(DISTINCT grantee) AS n FROM dba_role_privs
-                WHERE granted_role IN ('DBA','IMP_FULL_DATABASE','EXP_FULL_DATABASE',
-                               'DATAPUMP_IMP_FULL_DATABASE','DATAPUMP_EXP_FULL_DATABASE','SYSDBA')
+            unified = fetch_one(conn, """
+                SELECT COUNT(*) AS n FROM audit_unified_enabled_policies WHERE enabled_option = 'BY USER'
             """) or {}
+            try:
+                unified_any = fetch_one(conn, "SELECT COUNT(*) AS n FROM audit_unified_enabled_policies") or {}
+            except Exception:
+                unified_any = {}
+            elevated = fetch_one(conn, """
+                SELECT COUNT(DISTINCT rp.grantee) AS n
+                FROM dba_role_privs rp
+                JOIN dba_users u ON u.username = rp.grantee
+                WHERE rp.granted_role IN ('DBA','IMP_FULL_DATABASE','EXP_FULL_DATABASE',
+                               'DATAPUMP_IMP_FULL_DATABASE','DATAPUMP_EXP_FULL_DATABASE')
+                  AND NVL(u.oracle_maintained, 'N') = 'N'
+                  AND u.account_status = 'OPEN'
+            """) or {}
+            # Deynao "Pouvoir élevé": PUBLIC dangerous grants = small curated set, not all SYS grants.
             public_grants = fetch_one(conn, """
                 SELECT COUNT(*) AS n FROM dba_tab_privs
-                WHERE grantee = 'PUBLIC' AND owner = 'SYS'
+                WHERE grantee = 'PUBLIC'
+                  AND privilege IN ('EXECUTE','ALL')
+                  AND (
+                    (owner='SYS' AND table_name IN (
+                      'UTL_FILE','UTL_HTTP','UTL_TCP','UTL_SMTP','UTL_INADDR','UTL_MAIL',
+                      'DBMS_LOB','DBMS_SQL','DBMS_SYS_SQL','DBMS_RANDOM','DBMS_BACKUP_RESTORE',
+                      'DBMS_ADVISOR','DBMS_SCHEDULER','DBMS_JOB','DBMS_CREDENTIAL','DBMS_CRYPTO',
+                      'DBMS_DATAPUMP','DBMS_JAVA','DBMS_JAVA_TEST','HTTPURITYPE','DBMS_NETWORK_ACL_ADMIN'
+                    ))
+                    OR (owner='PUBLIC' AND table_name IN ('DBMS_SYS_SQL'))
+                  )
             """) or {}
             sec_summary = {k: int(v) if isinstance(v, (int, float)) else v
                            for k, v in syspriv_summary.items()}
@@ -75,6 +97,9 @@ class SecurityCollector(OracleCollector):
                 "failed_login_attempts": profile.get("failed_login_attempts"),
                 "elevated_count": int(elevated.get("n") or 0),
                 "public_dangerous_grants": int(public_grants.get("n") or 0),
+                "unified_policy_count": int(unified_any.get("n") or unified.get("n") or 0),
+                "unified_policies_enabled": int(unified_any.get("n") or unified.get("n") or 0) > 0,
+                "session_audit_configured": int(unified_any.get("n") or unified.get("n") or 0) > 0,
             })
             return CollectorResult(domain="security", status="success", collected_at=collected_at,
                                    duration_ms=int((time.perf_counter()-started)*1000),
