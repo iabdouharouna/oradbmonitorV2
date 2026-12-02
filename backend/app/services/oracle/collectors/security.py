@@ -38,10 +38,21 @@ class SecurityCollector(OracleCollector):
             syspriv_summary = fetch_one(conn, "SELECT COUNT(*) AS granted_sys_privs FROM dba_sys_privs") or {}
             # Barème Deynao (maquette13 view13) : defpwd / inactifs / audit / MDP / pouvoir.
             defpwd = fetch_one(conn, "SELECT COUNT(*) AS n FROM dba_users_with_defpwd") or {}
+            # Deynao "Comptes" uses dormant/never-logged-in semantics (evidence P1: 1/9 => 30/30),
+            # not "no active v$session now" (which is noisy).
             inactive = fetch_one(conn, """
-                SELECT COUNT(*) AS n FROM dba_users u
+                SELECT COUNT(*) AS n
+                FROM dba_users u
                 WHERE u.account_status = 'OPEN'
-                  AND NOT EXISTS (SELECT 1 FROM v$session s WHERE s.username = u.username)
+                  AND NVL(u.oracle_maintained, 'N') = 'N'
+                  AND u.last_login IS NULL
+                  AND u.created < SYSDATE - 30
+            """) or {}
+            open_count_row = fetch_one(conn, """
+                SELECT COUNT(*) AS n
+                FROM dba_users u
+                WHERE u.account_status = 'OPEN'
+                  AND NVL(u.oracle_maintained, 'N') = 'N'
             """) or {}
             audit = fetch_one(conn, """
                 SELECT MAX(CASE WHEN name = 'audit_trail' THEN value END) AS audit_trail,
@@ -90,6 +101,7 @@ class SecurityCollector(OracleCollector):
             sec_summary.update({
                 "defpwd_count": int(defpwd.get("n") or 0),
                 "inactive_open_count": int(inactive.get("n") or 0),
+                "open_count": int(open_count_row.get("n") or 0),
                 "audit_trail": audit.get("audit_trail"),
                 "audit_sysops": audit.get("audit_sysops"),
                 "verify_function": profile.get("verify_function"),

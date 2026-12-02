@@ -427,8 +427,11 @@ def score_security(payload: dict[str, Any]) -> DomainScore:
         return {"score": pts, "max_score": mx, "status": status, "measured": True}
 
     # --- Hygiène des comptes (30) : defpwd −15/ch., inactifs >30% →−5, >50% →−10
-    open_count = sum(1 for u in users if isinstance(u, dict)
-                     and str(u.get("account_status", "")).upper() == "OPEN")
+    open_count_summary = summary.get("open_count")
+    open_count = int(_num(open_count_summary)) if open_count_summary is not None else sum(
+        1 for u in users if isinstance(u, dict)
+        and str(u.get("account_status", "")).upper() == "OPEN"
+    )
     defpwd = int(_num(summary.get("defpwd_count")))
     inactive = int(_num(summary.get("inactive_open_count")))
     accounts_pts = 30 - defpwd * 15
@@ -1109,7 +1112,11 @@ def score_alerts(payload: dict[str, Any]) -> DomainScore:
     diversity_penalty = min(math.log(unique_codes / 10.0) * 15, 15) if unique_codes > 10 else 0.0
 
     # --- Récence (<1h) : min(N×3,10)
-    recent = sum(_alert_weight(a) for a in rows
+    # Deynao realtime payload can include aggregated historical occurrences;
+    # for recency use row presence (not historical total_occurrences) to avoid
+    # over-penalizing a single recent aggregated group.
+    is_aggregated = bool(payload.get("summary", {}).get("is_aggregated")) if isinstance(payload.get("summary"), dict) else False
+    recent = sum((1 if is_aggregated else _alert_weight(a)) for a in rows
                  if (ts := _parse(_alert_ts(a))) is not None
                  and (now - ts).total_seconds() < 3600)
     recency_penalty = min(recent * 3.0, 10)

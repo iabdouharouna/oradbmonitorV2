@@ -1293,6 +1293,22 @@ def test_score_domain_accepts_deynao_live_detail_payloads_p1():
         assert result["details"].get("source") == "deynao_detail", view
 
 
+def test_score_security_uses_dormant_open_count_semantics():
+    """Deynao comptes: dormant/never-logged-in on OPEN non-oracle users, not v$session absence."""
+    result = score_domain("security", {
+        "users": [{"account_status": "OPEN"} for _ in range(9)],
+        "summary": {
+            "defpwd_count": 0, "inactive_open_count": 1, "open_count": 9,
+            "audit_trail": "NONE", "audit_sysops": "FALSE",
+            "verify_function": None, "password_life_time": "180",
+            "failed_login_attempts": "10", "elevated_count": 0, "public_dangerous_grants": 0,
+        },
+    })
+    assert result["available"] is True
+    assert result["details"]["comptes"]["score"] == 30
+    assert result["score"] == 65
+
+
 def test_score_jobs_zero_user_jobs_matches_deynao_planning():
     """Deynao gives 45/45 planning when there are 0 user jobs (no overdue)."""
     result = score_domain("jobs", {
