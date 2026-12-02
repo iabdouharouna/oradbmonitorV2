@@ -108,8 +108,8 @@ def aggregate_alerts(rows: list[dict[str, Any]], now: datetime | None = None) ->
     penalty = critical * 15.0
     if warning > 0:
         penalty += 8.0 if warning == 1 else 5.0 + min(25.0, math.log(1 + warning) * 7.0)
-    if recent > 0:
-        penalty += 0.0  # recency already reflected in Deynao warning factor in observed case
+    if recent > 0 and warning == 0 and critical == 0:
+        penalty += 3.0
     if total > 10:
         penalty += min(10.0, math.log(total / 10.0) * 4.0)
     score = max(0, min(100, int(round(100.0 - penalty))))
