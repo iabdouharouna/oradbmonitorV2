@@ -103,16 +103,13 @@ def aggregate_alerts(rows: list[dict[str, Any]], now: datetime | None = None) ->
         if ts is not None and (now - ts).total_seconds() < 3600:
             recent += 1
 
-    # Deynao-realtime-compatible score (approximation, evidence-guided).
-    # Observed P1 case: 1 warning, recent, aggregated => 92.
+    # Deynao-realtime-compatible score (evidence-guided approximation).
+    # Observed P1: 1 warning, recent, aggregated => 92.
     penalty = critical * 15.0
     if warning > 0:
-        penalty += 5.0
-        # extra warning penalty only when warnings are numerous
-        if warning > 1:
-            penalty += min(25.0, math.log(1 + warning) * 7.0)
+        penalty += 8.0 if warning == 1 else 5.0 + min(25.0, math.log(1 + warning) * 7.0)
     if recent > 0:
-        penalty += 3.0
+        penalty += 0.0  # recency already reflected in Deynao warning factor in observed case
     if total > 10:
         penalty += min(10.0, math.log(total / 10.0) * 4.0)
     score = max(0, min(100, int(round(100.0 - penalty))))
