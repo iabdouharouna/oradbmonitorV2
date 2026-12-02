@@ -791,7 +791,10 @@ def score_jobs(payload: dict[str, Any]) -> DomainScore:
         enabled = int(_num(summary.get("enabled_jobs")))
         scheduled = int(_num(summary.get("scheduled_jobs")))
         late = int(_num(summary.get("late_jobs")))
-        if enabled == 0:
+        # Deynao live P1: 0 user jobs / 0 enabled / 0 scheduled / 0 overdue => 45/45.
+        if total <= 0 and enabled == 0 and scheduled == 0 and late == 0:
+            plan_pts = 45
+        elif enabled == 0:
             plan_pts = 0
         elif late >= 3:
             plan_pts = 15

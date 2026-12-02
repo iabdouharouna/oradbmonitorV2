@@ -1293,6 +1293,20 @@ def test_score_domain_accepts_deynao_live_detail_payloads_p1():
         assert result["details"].get("source") == "deynao_detail", view
 
 
+def test_score_jobs_zero_user_jobs_matches_deynao_planning():
+    """Deynao gives 45/45 planning when there are 0 user jobs (no overdue)."""
+    result = score_domain("jobs", {
+        "summary": {
+            "total_jobs": 0, "enabled_jobs": 0, "failed_jobs": 0, "broken_jobs": 0,
+            "scheduled_jobs": 0, "late_jobs": 0, "running_jobs": 0,
+        }
+    })
+    assert result["available"] is True
+    assert result["score"] == 100
+    assert result["details"]["failed_jobs"]["score"] == 55
+    assert result["details"]["planification"]["score"] == 45
+
+
 def test_build_performance_state_does_not_mutate_latest_by_domain():
     """The projection is pure: caller-owned snapshots survive the call unchanged."""
     # Arrange
