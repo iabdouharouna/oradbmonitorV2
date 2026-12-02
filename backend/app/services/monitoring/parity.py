@@ -1019,11 +1019,41 @@ def score_processes(payload: dict[str, Any]) -> DomainScore:
     return _available(_score(score), details)
 
 
-def score_alerts(payload: dict[str, Any]) -> DomainScore:
-    """Score alertes avec le barème Deynao (maquette12 view13, fenêtre24h).
+def _alert_level_num(a: dict[str, Any]) -> float | None:
+    lvl = a.get("message_level")
+    if lvl is None:
+        sev = str(a.get("severity") or a.get("level") or "").upper()
+        if sev in {"CRITICAL", "FATAL", "EMERGENCY", "ERROR"}:
+            return 1.0
+        if sev in {"WARNING", "WARN"}:
+            return 2.0
+        if sev in {"INFO", "NOTICE"}:
+            return 5.0
+        return None
+    try:
+        return float(lvl)
+    except Exception:
+        return None
 
-    Score =100 − Critiques − Warnings − Volume − Diversité − Récence.
-    """
+
+def _alert_text(a: dict[str, Any]) -> str:
+    return str(a.get("message_text") or a.get("message") or a.get("error_code") or "UNKNOWN")
+
+
+def _alert_ts(a: dict[str, Any]) -> Any:
+    return a.get("originating_timestamp") or a.get("timestamp") or a.get("time")
+
+
+def _alert_weight(a: dict[str, Any]) -> int:
+    for k in ("total_occurrences", "count", "occurrences", "frequency"):
+        v = a.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            return int(v)
+    return 1
+
+
+def score_alerts(payload: dict[str, Any]) -> DomainScore:
+    """Score alertes avec le barème Deynao (maquette12 view13, fenêtre 24h)."""
     alerts = payload.get("alerts")
     if not isinstance(alerts, list):
         return _unavailable()
@@ -1040,11 +1070,11 @@ def score_alerts(payload: dict[str, Any]) -> DomainScore:
 
     rows = [a for a in alerts if isinstance(a, dict)]
     # --- Critiques : épisodes (même code, écarts <60 min) ×15, facteur ancienneté, max60
-    critical = [a for a in rows if a.get("message_level") is not None and _num(a.get("message_level")) <= 1]
+    critical = [a for a in rows if (lvl := _alert_level_num(a)) is not None and lvl <= 1]
     by_code: dict[str, list[datetime | None]] = {}
-    for a in sorted(critical, key=lambda x: str(x.get("originating_timestamp") or "")):
-        code = str(a.get("message_text") or "UNKNOWN")[:120]
-        ts = _parse(a.get("originating_timestamp"))
+    for a in sorted(critical, key=lambda x: str(_alert_ts(x) or "")):
+        code = _alert_text(a)[:120]
+        ts = _parse(_alert_ts(a))
         bucket = by_code.setdefault(code, [])
         if not bucket or (ts is not None and bucket[-1] is not None
                           and (ts - bucket[-1]).total_seconds() >= 3600):
@@ -1062,21 +1092,20 @@ def score_alerts(payload: dict[str, Any]) -> DomainScore:
     crit_penalty = min(60.0, crit_penalty)
 
     # --- Warnings : min(log(1+N)×7,30)
-    warn_count = sum(1 for a in rows if a.get("message_level") is not None
-                     and _num(a.get("message_level")) == 2)
+    warn_count = sum(_alert_weight(a) for a in rows if (lvl := _alert_level_num(a)) is not None and lvl == 2)
     warn_penalty = min(math.log(1 + warn_count) * 7, 30) if warn_count else 0.0
 
     # --- Volume : N>10 → min(log(N/10)×8,20)
-    total = len(rows)
+    total = sum(_alert_weight(a) for a in rows)
     volume_penalty = min(math.log(total / 10.0) * 8, 20) if total > 10 else 0.0
 
     # --- Diversité : codes uniques >10 → min(log(N/10)×15,15)
-    unique_codes = len({str(a.get("message_text") or "")[:120] for a in rows})
+    unique_codes = len({_alert_text(a)[:120] for a in rows})
     diversity_penalty = min(math.log(unique_codes / 10.0) * 15, 15) if unique_codes > 10 else 0.0
 
     # --- Récence (<1h) : min(N×3,10)
-    recent = sum(1 for a in rows
-                 if (ts := _parse(a.get("originating_timestamp"))) is not None
+    recent = sum(_alert_weight(a) for a in rows
+                 if (ts := _parse(_alert_ts(a))) is not None
                  and (now - ts).total_seconds() < 3600)
     recency_penalty = min(recent * 3.0, 10)
 
