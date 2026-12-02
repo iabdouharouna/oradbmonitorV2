@@ -56,6 +56,13 @@ class BackupCollector(OracleCollector):
             """) or {}
             if last_archive.get('last_archive') is not None:
                 last_archive['last_archive'] = str(last_archive['last_archive'])
+            last_arch_bkp = fetch_one(conn, """
+                SELECT MAX(end_time) AS last_archivelog_backup, COUNT(*) AS archivelog_jobs_count
+                FROM v$rman_backup_job_details
+                WHERE status='COMPLETED' AND input_type LIKE 'ARCHIVELOG%'
+            """) or {}
+            if last_arch_bkp.get('last_archivelog_backup') is not None:
+                last_arch_bkp['last_archivelog_backup'] = str(last_arch_bkp['last_archivelog_backup'])
             log_mode = fetch_one(conn, "SELECT log_mode FROM v$database") or {}
             fra = fetch_one(conn, """
                 SELECT name,
@@ -80,6 +87,8 @@ class BackupCollector(OracleCollector):
                                        "jobs": jobs,
                                        "last_complete": last_complete.get('last_complete'),
                                        "last_archive": last_archive.get('last_archive'),
+                                       "last_archivelog_backup": last_arch_bkp.get('last_archivelog_backup'),
+                                       "archivelog_backup_count": int(last_arch_bkp.get('archivelog_jobs_count') or 0),
                                        "log_mode": log_mode.get('log_mode'),
                                        "fra": fra,
                                        "has_dest": int(dest.get('n') or 0) > 0,

@@ -347,11 +347,16 @@ def score_backups(payload: dict[str, Any], *, now: datetime | None = None) -> Do
     archivelog_on = str(payload.get("log_mode") or "").upper() == "ARCHIVELOG"
     arch_pts = 10 if archivelog_on else 0
 
-    # --- RPO (20) : âge dernière archive ----------------------------------
+    # --- RPO (20) : fraîcheur sauvegarde archivelog (Deynao) ---------------
     if not archivelog_on:
         rpo_pts = 20  # NOARCHIVELOG : composante neutralisée (20/20)
     else:
-        rpo_hours = _age_hours(payload.get("last_archive"))
+        arch_bkp = payload.get("last_archivelog_backup") or payload.get("last_archive_backup")
+        arch_jobs = payload.get("archivelog_backup_count")
+        if arch_bkp is None and arch_jobs is None and payload.get("last_archive") is not None:
+            # collector fallback: v$archived_log last archive (not RMAN archivelog backup)
+            arch_bkp = payload.get("last_archive")
+        rpo_hours = _age_hours(arch_bkp)
         rpo_pts = (
             0 if rpo_hours is None else
             20 if rpo_hours < 24 else 15 if rpo_hours <= 72 else
