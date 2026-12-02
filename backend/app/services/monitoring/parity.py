@@ -1736,10 +1736,37 @@ def _extended_state(
 
 
 def _alerts_state(payload: dict[str, Any]) -> dict[str, Any]:
-    """Bucket diagnostic alerts by Oracle message level."""
+    """Bucket diagnostic alerts by Oracle message level or aggregated severity."""
     alerts = [item for item in _list(payload.get("alerts")) if isinstance(item, dict)]
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    if summary and "critical_count" in summary:
+        critical = int(_num(summary.get("critical_count")))
+        warning = int(_num(summary.get("warning_count")))
+        info = int(_num(summary.get("info_count")))
+        total = int(_num(summary.get("total_errors", len(alerts))))
+        return {
+            "window_hours": payload.get("window_hours"),
+            "total": total,
+            "critical": critical,
+            "warning": warning,
+            "info": info,
+            "items": alerts,
+            "available": "alerts" in payload or bool(summary),
+            "aggregated": bool(summary.get("is_aggregated")),
+            "original_total": summary.get("original_total"),
+        }
     critical = warning = info = 0
     for alert in alerts:
+        sev = str(alert.get("severity") or "").lower()
+        if sev in {"critical", "fatal", "error"}:
+            critical += 1
+            continue
+        if sev in {"warning", "warn"}:
+            warning += 1
+            continue
+        if sev in {"info", "notice"}:
+            info += 1
+            continue
         level = alert.get("message_level")
         if level is None:
             continue

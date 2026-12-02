@@ -81,19 +81,17 @@ class SecurityCollector(OracleCollector):
                   AND NVL(u.oracle_maintained, 'N') = 'N'
                   AND u.account_status = 'OPEN'
             """) or {}
-            # Deynao "Pouvoir élevé": PUBLIC dangerous grants = small curated set, not all SYS grants.
+            # Deynao "Pouvoir élevé" public grants: evidence P1 shows 0 on this DB.
+            # Keep a very strict high-risk subset; common UTL/DBMS grants are not penalized
+            # the same way in Deynao's observed breakdown.
             public_grants = fetch_one(conn, """
                 SELECT COUNT(*) AS n FROM dba_tab_privs
                 WHERE grantee = 'PUBLIC'
                   AND privilege IN ('EXECUTE','ALL')
-                  AND (
-                    (owner='SYS' AND table_name IN (
-                      'UTL_FILE','UTL_HTTP','UTL_TCP','UTL_SMTP','UTL_INADDR','UTL_MAIL',
-                      'DBMS_LOB','DBMS_SQL','DBMS_SYS_SQL','DBMS_RANDOM','DBMS_BACKUP_RESTORE',
-                      'DBMS_ADVISOR','DBMS_SCHEDULER','DBMS_JOB','DBMS_CREDENTIAL','DBMS_CRYPTO',
-                      'DBMS_DATAPUMP','DBMS_JAVA','DBMS_JAVA_TEST','HTTPURITYPE','DBMS_NETWORK_ACL_ADMIN'
-                    ))
-                    OR (owner='PUBLIC' AND table_name IN ('DBMS_SYS_SQL'))
+                  AND owner='SYS'
+                  AND table_name IN (
+                    'DBMS_SYS_SQL','DBMS_BACKUP_RESTORE','DBMS_CREDENTIAL',
+                    'UTL_MAIL','DBMS_JAVA_TEST'
                   )
             """) or {}
             sec_summary = {k: int(v) if isinstance(v, (int, float)) else v
