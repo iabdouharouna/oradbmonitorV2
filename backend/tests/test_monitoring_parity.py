@@ -1371,6 +1371,27 @@ def test_score_alerts_accepts_deynao_ora00600_redacted_fixture():
     assert result["details"]["source"] == "deynao_detail"
 
 
+def test_score_domain_accepts_frozen_sync_reference_post_p1():
+    """Frozen authenticated Deynao sync payloads remain score-compatible post-P1."""
+    from pathlib import Path
+    import json
+
+    base = Path(__file__).parent / "fixtures"
+    perf = json.loads((base / "deynao_performance_details_sync_2026-12-02_redacted.json").read_text(encoding="utf-8"))
+    alerts = json.loads((base / "deynao_alerts_realtime_sync_2026-12-02_redacted.json").read_text(encoding="utf-8"))
+
+    perf_res = score_domain("performance", perf)
+    assert perf_res["available"] is True
+    assert perf_res["score"] == 87
+    assert perf_res["details"]["criteria"]["reactivity"]["score"] == 25.0
+    assert perf_res["details"]["criteria"]["sql"]["score"] == 12.0
+
+    alerts_res = score_domain("alerts", alerts)
+    assert alerts_res["available"] is True
+    assert alerts_res["score"] == 97
+    assert alerts_res["details"]["source"] == "deynao_detail"
+
+
 def test_score_security_uses_dormant_open_count_semantics():
     """Deynao comptes: dormant/never-logged-in on OPEN non-oracle users, not v$session absence."""
     result = score_domain("security", {
