@@ -219,11 +219,12 @@ Top-level shape (illustrative values; nested objects abbreviated with `{...}`, a
 - `cpu.advanced_metrics.aas` and `db_time_per_sec`: prefer `v$sysmetric` rows (`group_id` 2, then 1). When `v$sysmetric` is empty, they are derived from cumulative `v$sys_time_model.db_time` (microseconds) divided by `uptime_seconds`; both stay `null` when either input is missing. `cpu_count` comes from `v$parameter.cpu_count`, and `aas_ratio` is `aas / cpu_count * 100`.
 - `performance_metrics.commits_per_sec` and `performance_metrics.rollbacks_per_sec`: propagated from `activity.user_commits` / `activity.user_rollbacks`. These are cumulative `v$sysstat` counters, not true per-second rates; they are exposed under Deynao's per-second field names for shape parity and must be labelled accordingly by the UI. They are `null` when the collector did not provide the counter.
 
-**Sub-scores unavailable; raw metrics exposed**
+**Barème scores and sub-metrics (additive, auditable)**
 
 - `health_indicators.performance_score` is the real score from `score_domain('performance', ...)` in the shared parity engine and follows the same bands and verdict rules as `overview`.
-- `health_indicators.performance_breakdown` contains Deynao's five categories — `reactivity`, `memory`, `io`, `sql`, `contention` — each with `score: null`, `available: false`, `status: "unknown"` and a `metrics` object of the raw values actually collected. The thirteen Deynao sub-score formulas are out of scope; no partial or fabricated sub-score is emitted.
-- `health_indicators.performance_pedagogy` carries non-secret FR/EN explanatory copy, including `breakdown_note` / `breakdown_note_en`, which state that detailed sub-scores are not yet available and only raw metrics are exposed.
+- `health_indicators.performance_breakdown` contains Deynao's five categories — `reactivity`, `memory`, `io`, `sql`, `contention`. Each category exposes `score`, `max_score`, `available`, `status`, `metrics` (raw collected values), and additive `details` (barème sub-criteria: `label`, `value`, `points`, `max_points`, `band`; may be empty when unavailable). This preserves auditability of metric precision without changing score semantics.
+- When the barème cannot be computed, categories remain explicit/unavailable (`score: null`, `available: false`, `status: "unknown"`, empty `details`) and no value is fabricated.
+- `health_indicators.performance_pedagogy` carries non-secret FR/EN explanatory copy.
 - `verdict_capped_attention`, `verdict_cap_reason` and `verdict_cap_components` are derived from the same `score_domain('performance', ...)` result (`verdict_cap_components` is `["performance"]` when capped, otherwise `[]`); they are never forced.
 
 **Security / data handling**

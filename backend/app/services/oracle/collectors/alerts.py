@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from collections import defaultdict
@@ -29,10 +30,19 @@ def _parse_ts(value: object) -> datetime | None:
         return None
 
 
+_ORA_RE = re.compile(r"ORA-\d{5}")
+
+
 def _normalize_msg(text: str) -> str:
     t = re.sub(r"\s+", " ", (text or "").strip())
+    t = _ORA_RE.sub("ORA-#####", t)
     t = re.sub(r"\d+", "#", t)
     return t[:200]
+
+
+def _extract_ora_code(text: str) -> str | None:
+    m = _ORA_RE.search((text or "").upper())
+    return m.group(0) if m else None
 
 
 def _severity(level: Any, text: str) -> str:
@@ -41,9 +51,12 @@ def _severity(level: Any, text: str) -> str:
     except Exception:
         lvl = 16
     u = (text or "").upper()
-    if lvl <= 1 or "ORA-00600" in u or "ORA-07445" in u:
+    ora = _extract_ora_code(u)
+    if lvl <= 1 or ora in {"ORA-00600", "ORA-07445", "ORA-04031", "ORA-04036"}:
         return "critical"
-    if lvl <= 8 or "ORA-" in u and "WARNING" not in u.upper():
+    if ora and "WARNING" not in u:
+        return "warning"
+    if lvl <= 8:
         return "warning"
     return "info"
 
@@ -56,7 +69,9 @@ def aggregate_alerts(rows: list[dict[str, Any]], now: datetime | None = None) ->
         if not isinstance(r, dict):
             continue
         msg = str(r.get("message_text") or r.get("message") or "")
-        key = _normalize_msg(msg)
+        ora_code = _extract_ora_code(msg)
+        norm = _normalize_msg(msg)
+        key = ora_code or norm
         sev = _severity(r.get("message_level"), msg)
         ts = _parse_ts(r.get("originating_timestamp") or r.get("timestamp"))
         g = groups.get(key)
@@ -64,7 +79,7 @@ def aggregate_alerts(rows: list[dict[str, Any]], now: datetime | None = None) ->
             g = {
                 "id": f"AGG-{len(groups)+1}",
                 "timestamp": ts.isoformat() if ts else None,
-                "error_code": "DIAG-LONG" if sev == "info" else "DIAG-ERROR",
+                "error_code": ora_code or ("DIAG-LONG" if sev == "info" else "DIAG-ERROR"),
                 "severity": sev,
                 "message": msg[:500],
                 "frequency": 0,
@@ -72,12 +87,15 @@ def aggregate_alerts(rows: list[dict[str, Any]], now: datetime | None = None) ->
                 "first_occurrence": ts,
                 "last_occurrence": ts,
                 "is_aggregated": False,
+                "aggregation_key": key,
+                "aggregation_strategy": "ora_code" if ora_code else "normalized_message",
             }
             groups[key] = g
         sev_rank = {"info": 0, "warning": 1, "critical": 2}
         if sev_rank.get(sev, 0) > sev_rank.get(g["severity"], 0):
             g["severity"] = sev
-            g["error_code"] = "DIAG-LONG" if sev == "info" else "DIAG-ERROR"
+            if not ora_code:
+                g["error_code"] = "DIAG-LONG" if sev == "info" else "DIAG-ERROR"
         g["frequency"] += 1
         g["total_occurrences"] += 1
         if ts is not None:
@@ -117,7 +135,11 @@ def aggregate_alerts(rows: list[dict[str, Any]], now: datetime | None = None) ->
     return {
         "window_hours": 24,
         "alerts": alerts,
-        "health_score": {"score": score, "source": "oradbmon_aggregated_realtime"},
+        "health_score": {
+            "score": score,
+            "source": "oradbmon_aggregated_realtime",
+            "rule_version": "p3c-evidence-v2",
+        },
         "summary": {
             "total_errors": total,
             "critical_count": critical,
@@ -127,7 +149,12 @@ def aggregate_alerts(rows: list[dict[str, Any]], now: datetime | None = None) ->
             "original_total": len(rows),
             "aggregated_count": total,
         },
-        "metadata": {"aggregation_applied": True, "source": "v$diag_alert_ext"},
+        "metadata": {
+            "aggregation_applied": True,
+            "source": "v$diag_alert_ext",
+            "aggregation_key_strategy": "ora_code_or_normalized_message",
+            "score_rule_version": "p3c-evidence-v2",
+        },
     }
 
 

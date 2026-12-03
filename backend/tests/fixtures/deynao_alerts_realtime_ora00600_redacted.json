@@ -1,0 +1,42 @@
+{
+  "health_score": {
+    "score": 85,
+    "source": "deynao_realtime",
+    "level": "warning"
+  },
+  "summary": {
+    "total_errors": 2,
+    "critical_count": 1,
+    "warning_count": 0,
+    "info_count": 1,
+    "is_aggregated": true,
+    "original_total": 3,
+    "aggregated_count": 2
+  },
+  "alerts": [
+    {
+      "id": "ORA-00600_1",
+      "timestamp": "2026-12-02T10:05:00+00:00",
+      "error_code": "ORA-00600",
+      "severity": "critical",
+      "message": "[REDACTED]",
+      "frequency": 2,
+      "total_occurrences": 2,
+      "is_aggregated": true
+    },
+    {
+      "id": "DIAG-LONG_1",
+      "timestamp": "2026-12-02T10:06:00+00:00",
+      "error_code": "DIAG-LONG",
+      "severity": "info",
+      "message": "[REDACTED]",
+      "frequency": 1,
+      "total_occurrences": 1,
+      "is_aggregated": false
+    }
+  ],
+  "metadata": {
+    "aggregation_applied": true,
+    "source": "database"
+  }
+}

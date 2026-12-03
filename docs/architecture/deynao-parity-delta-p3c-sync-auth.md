@@ -38,3 +38,11 @@ Aucun secret/cookie/credential stocké dans les fichiers versionnés ; les cooki
 - Performance résiduel observé plus tôt (-10) était dû à la timing/fenêtre (Deynao avait `reactivity 25/25` à ce moment, oradbmon a matché à 87/87).
 - Tests de non-régression: `backend/tests/test_monitoring_parity.py` (incluant fixtures/heuristiques alerts).
 - Garde-fous: read-only, pas AWR/ASH, pas scripts remédiation Deynao copiés, pas secrets/ciphertext commités, `install.sh` inchangé.
+
+
+## P1 metric precision follow-up (2026-12-02)
+
+- **Performance**: `score_domain('performance')` and `build_performance_state()` now expose additive barème audit details (`criteria[*].details` / breakdown `details` with sub-criteria `label/value/points/max_points/band`, and Deynao detail metrics when present). Score computation unchanged.
+- **Alerts**: aggregation hardened with ORA-code-aware key (`ORA-#####` preferred, fallback normalized message), additive provenance (`health_score.rule_version`, `metadata.aggregation_key_strategy`, `metadata.score_rule_version`). Locked P1 case remains 92; Deynao detail score still takes precedence when payload provides `health_score.score`.
+- **Validation**: `python3 -m compileall backend/app` OK; `PYTHONPATH=backend .venv/bin/python -m pytest backend/tests/test_monitoring_parity.py -q` => 58 passed, 1 warning.
+- **Safety**: read-only, no AWR/ASH, no secrets/ciphertext committed, `install.sh` unchanged.

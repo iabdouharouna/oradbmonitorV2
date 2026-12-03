@@ -1230,11 +1230,17 @@ def test_score_performance_accepts_deynao_live_performance_details_shape():
     assert result["available"] is True
     assert result["score"] == 85
     criteria = result["details"]["criteria"]
-    assert criteria["reactivity"] == {"score": 25.0, "max_score": 25.0}
-    assert criteria["memory"] == {"score": 24.0, "max_score": 25.0}
-    assert criteria["io"] == {"score": 20.0, "max_score": 20.0}
-    assert criteria["sql"] == {"score": 6.0, "max_score": 20.0}
-    assert criteria["contention"] == {"score": 10.0, "max_score": 10.0}
+    assert criteria["reactivity"]["score"] == 25.0
+    assert criteria["reactivity"]["max_score"] == 25.0
+    assert criteria["reactivity"]["metrics"]["cpu_ratio_gated_low_load"] is True
+    assert criteria["memory"]["score"] == 24.0
+    assert criteria["memory"]["max_score"] == 25.0
+    assert criteria["io"]["score"] == 20.0
+    assert criteria["io"]["max_score"] == 20.0
+    assert criteria["sql"]["score"] == 6.0
+    assert criteria["sql"]["max_score"] == 20.0
+    assert criteria["contention"]["score"] == 10.0
+    assert criteria["contention"]["max_score"] == 10.0
 
 
 def test_build_performance_state_accepts_deynao_live_performance_details_shape():
@@ -1327,7 +1333,42 @@ def test_alerts_collector_aggregation_matches_deynao_p1_warning_case():
     assert payload["summary"]["aggregated_count"] == 4
     assert payload["summary"]["warning_count"] == 1
     assert payload["health_score"]["score"] == 92
+    assert payload["health_score"]["source"] == "oradbmon_aggregated_realtime"
+    assert payload["metadata"]["aggregation_key_strategy"] == "ora_code_or_normalized_message"
     assert score_domain("alerts", payload)["score"] == 92
+
+
+def test_alerts_aggregation_uses_ora_code_key_and_preserves_distinct_ora():
+    """ORA codes should be stable aggregation keys and not collapse different ORA codes."""
+    from app.services.oracle.collectors.alerts import aggregate_alerts
+
+    rows = [
+        {"originating_timestamp": "2026-12-02 10:00:00", "message_level": 1,
+         "message_text": "ORA-00600: internal error code, arguments: [a]"},
+        {"originating_timestamp": "2026-12-02 10:01:00", "message_level": 1,
+         "message_text": "ORA-00600: internal error code, arguments: [b]"},
+        {"originating_timestamp": "2026-12-02 10:02:00", "message_level": 1,
+         "message_text": "ORA-07445: exception encountered: core dump [c]"},
+    ]
+    payload = aggregate_alerts(rows)
+    codes = sorted(a["error_code"] for a in payload["alerts"])
+    assert codes == ["ORA-00600", "ORA-07445"]
+    ora600 = next(a for a in payload["alerts"] if a["error_code"] == "ORA-00600")
+    assert ora600["aggregation_strategy"] == "ora_code"
+    assert ora600["total_occurrences"] == 2
+
+
+def test_score_alerts_accepts_deynao_ora00600_redacted_fixture():
+    """Redacted Deynao realtime critical fixture should map through detail extractor."""
+    from pathlib import Path
+    import json
+
+    fixture = Path(__file__).parent / "fixtures" / "deynao_alerts_realtime_ora00600_redacted.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    result = score_domain("alerts", payload)
+    assert result["available"] is True
+    assert result["score"] == 85
+    assert result["details"]["source"] == "deynao_detail"
 
 
 def test_score_security_uses_dormant_open_count_semantics():

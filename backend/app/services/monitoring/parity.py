@@ -271,13 +271,28 @@ def score_performance(payload: dict[str, Any]) -> DomainScore:
         bareme = _bareme_from_deynao_performance_details(payload)
     if bareme is None:
         return _unavailable()
+    criteria: dict[str, Any] = {}
+    for key, cat in bareme["categories"].items():
+        row = {
+            "score": cat["score"],
+            "max_score": cat["max_score"],
+        }
+        if cat.get("available") is not None:
+            row["available"] = bool(cat.get("available"))
+        if cat.get("status") is not None:
+            row["status"] = cat.get("status")
+        if cat.get("earned") is not None:
+            row["earned"] = cat.get("earned")
+        if cat.get("max") is not None:
+            row["max"] = cat.get("max")
+        details = cat.get("details")
+        if isinstance(details, list):
+            row["details"] = details
+        criteria[key] = row
     return _available(_score(bareme["total"]), {
         "earned": bareme["earned"],
         "max": bareme["max"],
-        "criteria": {
-            key: {"score": cat["score"], "max_score": cat["max_score"]}
-            for key, cat in bareme["categories"].items()
-        },
+        "criteria": criteria,
     })
 
 
@@ -1322,7 +1337,17 @@ def _extract_deynao_detail_score(view: str, payload: dict[str, Any]) -> DomainSc
                 if isinstance(s, (int, float)) and not isinstance(s, bool):
                     s_f = float(s)
                     ms_f = float(ms) if isinstance(ms, (int, float)) and not isinstance(ms, bool) else float(w)
-                    criteria[k] = {"score": s_f, "max_score": ms_f}
+                    crit: dict[str, Any] = {"score": s_f, "max_score": ms_f}
+                    for field in ("available", "status", "earned", "max"):
+                        if field in row:
+                            crit[field] = row.get(field)
+                    if isinstance(row.get("details"), list):
+                        crit["details"] = row.get("details")
+                    # Preserve Deynao diagnostic sub-metrics when present.
+                    extras = {ek: ev for ek, ev in row.items() if ek not in {"score", "max_score", "available", "status", "earned", "max", "details"}}
+                    if extras:
+                        crit["metrics"] = extras
+                    criteria[k] = crit
                     earned += s_f
                     max_total += ms_f
             if criteria:
